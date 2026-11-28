@@ -1,5 +1,5 @@
 import { PlugIcon } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -184,8 +184,8 @@ function ConnectDialog({ mcp }: { mcp: StateResponse['mcp'] }) {
         <DialogHeader>
           <DialogTitle>Connect your own MCP client</DialogTitle>
           <DialogDescription>
-            This is the same authenticated endpoint the chat uses. Tools you earn here show up in your client as they
-            are published, and tools you earn there show up here.
+            This is the same authenticated endpoint the chat uses. Tools you earn in this chat show up in your client
+            as they are published.
           </DialogDescription>
         </DialogHeader>
         <CodeBlock size="sm">
@@ -217,14 +217,18 @@ export function ToolsPanel({
   highlight,
   running,
   mcp,
+  openName,
+  onOpenName,
 }: {
   persona: Persona;
   tools: ToolInfo[];
   highlight: { names: readonly string[]; seq: number };
   running: ReadonlySet<string>;
   mcp: StateResponse['mcp'];
+  /** The tool whose details are open. Owned by the chat so a message can open it too. */
+  openName: string | undefined;
+  onOpenName: (name: string | undefined) => void;
 }) {
-  const [openName, setOpenName] = useState<string>();
   // Look the tool up by name so the dialog follows catalog updates.
   const openTool = tools.find((tool) => tool.name === openName);
 
@@ -263,7 +267,7 @@ export function ToolsPanel({
             <Badge
               variant={running.has(tool.name) ? 'secondary' : 'outline'}
               className={cn('cursor-pointer font-mono', highlight.names.includes(tool.name) && ADDED)}
-              render={<button type="button" aria-label={`How ${tool.name} works`} onClick={() => setOpenName(tool.name)} />}
+              render={<button type="button" aria-label={`How ${tool.name} works`} onClick={() => onOpenName(tool.name)} />}
             >
               {tool.name}
             </Badge>
@@ -278,7 +282,7 @@ export function ToolsPanel({
             tool={tool}
             isNew={highlight.names.includes(tool.name)}
             isRunning={running.has(tool.name)}
-            onOpen={() => setOpenName(tool.name)}
+            onOpen={() => onOpenName(tool.name)}
           />
         ))}
       </ItemGroup>
@@ -287,7 +291,7 @@ export function ToolsPanel({
         <ConnectDialog mcp={mcp} />
       </div>
 
-      <ToolDetails tool={openTool} onClose={() => setOpenName(undefined)} />
+      <ToolDetails tool={openTool} onClose={() => onOpenName(undefined)} />
     </aside>
   );
 }

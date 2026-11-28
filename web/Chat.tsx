@@ -27,6 +27,7 @@ import { describeError, fetchState, streamChat } from './api.ts';
 import { RichText } from './format.tsx';
 import { allPrompts, guideState, stepsFor, type GuideAction } from './guide.ts';
 import { initSession, reduceSession, type Entry } from './session.ts';
+import { ShowToolContext } from './tool-details.ts';
 import { ToolCall } from './ToolCall.tsx';
 import { ToolsPanel } from './ToolsPanel.tsx';
 import { learnedTool } from './util.ts';
@@ -272,6 +273,7 @@ export function Chat({
 }) {
   const [state, dispatch] = useReducer(reduceSession, initial, initSession);
   const { entries, streaming, tools, highlight } = state;
+  const [openTool, setOpenTool] = useState<string>();
 
   useEffect(
     () => () => {
@@ -355,12 +357,22 @@ export function Chat({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col md:flex-row" inert={stale}>
-      <ToolsPanel persona={persona} tools={tools} highlight={highlight} running={running} mcp={initial.mcp} />
+      <ToolsPanel
+        persona={persona}
+        tools={tools}
+        highlight={highlight}
+        running={running}
+        mcp={initial.mcp}
+        openName={openTool}
+        onOpenName={setOpenTool}
+      />
       <section aria-label="Conversation" className="flex min-h-0 min-w-0 flex-1 flex-col">
         {entries.length === 0 ? (
           <Walkthrough persona={persona} step={guide.step} action={guide.action} disabled={busy} onAction={act} />
         ) : (
-          <MessageScrollerProvider autoScroll>
+          // Follow the reply while it streams. Afterwards, expanding a call must not move the view.
+          <MessageScrollerProvider autoScroll={streaming}>
+            <ShowToolContext value={setOpenTool}>
             <MessageScroller>
               <MessageScrollerViewport aria-label="Transcript">
                 <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-5 px-4 py-6">
@@ -382,6 +394,7 @@ export function Chat({
               </MessageScrollerViewport>
               <MessageScrollerButton />
             </MessageScroller>
+            </ShowToolContext>
           </MessageScrollerProvider>
         )}
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-4 pb-4">

@@ -1,5 +1,5 @@
 import { PlusIcon, WrenchIcon } from 'lucide-react';
-import { memo } from 'react';
+import { memo, use } from 'react';
 import {
   CodeBlock,
   CodeBlockActions,
@@ -9,7 +9,8 @@ import {
   CodeBlockLine,
   CodeBlockTitle,
 } from '@/components/ui/code-block';
-import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/components/ui/item';
+import { Button } from '@/components/ui/button';
+import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/components/ui/item';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import {
   Trace,
@@ -24,6 +25,7 @@ import {
 import { useHighlightedCode } from '@/hooks/use-highlighted-code';
 import { ExternalLink } from './format.tsx';
 import type { ToolItem } from './session.ts';
+import { ShowToolContext } from './tool-details.ts';
 import {
   collectLinks,
   formatDuration,
@@ -121,6 +123,7 @@ function Details({ item }: { item: ToolItem }) {
 }
 
 function LearnedNotice({ tool }: { tool: LearnedTool }) {
+  const showTool = use(ShowToolContext);
   return (
     <Item variant="outline" size="sm" role="status">
       <ItemMedia variant="icon">
@@ -135,6 +138,11 @@ function LearnedNotice({ tool }: { tool: LearnedTool }) {
         </ItemTitle>
         {tool.description && <ItemDescription>{tool.description}</ItemDescription>}
       </ItemContent>
+      <ItemActions>
+        <Button variant="outline" size="sm" onClick={() => showTool(tool.name)}>
+          How it learned this
+        </Button>
+      </ItemActions>
     </Item>
   );
 }
@@ -159,7 +167,7 @@ export const ToolCall = memo(function ToolCall({ item, live }: { item: ToolItem;
     <div className="flex min-w-0 flex-col gap-2.5">
       <Trace>
         <TraceCollapsible>
-          <TraceCollapsibleTrigger>
+          <TraceCollapsibleTrigger aria-label={`${item.name} call details`}>
             <TraceLine status={status}>
               <TraceIcon>
                 <WrenchIcon />
