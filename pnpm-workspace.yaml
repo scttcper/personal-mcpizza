@@ -1,2 +1,8 @@
 allowBuilds:
   esbuild: true
+
+# Hold transitive deps at releases older than pnpm's minimum release age.
+# cross-spawn 7.1.0 and ip-address 10.7.7 were hours old when this was written.
+overrides:
+  cross-spawn: 7.0.6
+  ip-address: 10.7.6

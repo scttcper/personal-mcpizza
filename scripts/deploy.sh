@@ -9,11 +9,13 @@ REPO="${REPO:-https://github.com/scttcper/personal-mcpizza.git}"
 sprite exec -s "$SPRITE" --no-stdin -- bash -c "
 set -euo pipefail
 export PATH=/.sprite/bin:\$PATH
+export PATH=\"\$(npm prefix -g)/bin:\$PATH\"
+command -v pnpm >/dev/null || npm install -g pnpm@12.23.0
 [ -d ~/app/.git ] || git clone -q '$REPO' ~/app
 cd ~/app
 git fetch -q origin main
 git reset -q --hard origin/main
-bunx pnpm@12 install --frozen-lockfile
+pnpm install --frozen-lockfile
 bun run build:web
 if sprite-env services get web >/dev/null 2>&1; then
   sprite-env services restart web
