@@ -12,33 +12,28 @@ const MAX_EVENTS = 500;
 const PAGE_SIZE = 100;
 const MAX_ISSUES = 10;
 
-let resolved: { endpoint: Endpoint; prefix: string } | undefined;
+const PREFIX = '/api/0';
+
+let endpoint: Endpoint | undefined;
 
 const orgPath = (prefix: string, rest: string): string => `${prefix}/organizations/${env.sentry.org}${rest}`;
 
 /**
- * Resolves the Sentry endpoint and works out whether its base URL already includes
- * `/api/0` by reading the organization once.
+ * Every read is pinned to one organization and one project. Sentry rejects a search
+ * that names a project outside the `project` parameter, so nothing a planner or a
+ * visitor writes into a query can reach other projects. Without a project id there
+ * is no pin, so refuse to run.
  */
 async function sentry(): Promise<{ endpoint: Endpoint; prefix: string }> {
-  if (resolved) return resolved;
-  const endpoint = await resolveEndpoint({
+  if (!env.sentry.projectId) {
+    throw new ConnectorError('sentry', 'SENTRY_PROJECT_ID is not set, so Sentry reads are disabled.');
+  }
+  endpoint ??= await resolveEndpoint({
     providers: ['sentry'],
     hint: 'sentry',
     local: { provider: 'sentry', baseUrl: env.sentry.baseUrl, token: env.sentry.token },
   });
-  let lastError: unknown;
-  for (const prefix of ['/api/0', '']) {
-    try {
-      await requestJson(endpoint, orgPath(prefix, '/'), { timeoutMs: 10_000 });
-      resolved = { endpoint, prefix };
-      return resolved;
-    } catch (error) {
-      lastError = error;
-      if (error instanceof ConnectorError && error.status !== 404) break;
-    }
-  }
-  throw lastError;
+  return { endpoint, prefix: PREFIX };
 }
 
 export async function sentryVia(): Promise<string> {
@@ -57,7 +52,7 @@ function eventsQuery(read: SentryRead, fields: string[], extra: Record<string, s
     query: read.query.trim(),
     ...extra,
   });
-  if (env.sentry.projectId) query.set('project', env.sentry.projectId);
+  query.set('project', env.sentry.projectId);
   if (read.environment) query.set('environment', read.environment);
   for (const field of fields) query.append('field', field);
   return query;
