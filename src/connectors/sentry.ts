@@ -8,7 +8,8 @@ import { ConnectorError, requestJson, resolveEndpoint, type Endpoint } from './g
  * sees rows with the columns listed in `SOURCE_COLUMNS`.
  */
 
-const MAX_EVENTS = 500;
+/** Covers the longest window (30 days) at the demo's traffic. Past this the read is cut off. */
+const MAX_EVENTS = 1500;
 const PAGE_SIZE = 100;
 const MAX_ISSUES = 10;
 
@@ -89,6 +90,7 @@ export async function sentryEvents(read: SentryRead): Promise<Row[]> {
     cursor = body.data.length === PAGE_SIZE ? nextCursor(headers.get('link')) : undefined;
   } while (cursor && rows.length < MAX_EVENTS);
 
+  if (cursor) console.warn(`[sentry] events read stopped at ${rows.length} rows; older matches were left out`);
   return rows;
 }
 

@@ -26,6 +26,8 @@ export type SessionAction =
   | { type: 'event'; event: ChatEvent }
   | { type: 'fail'; message: string }
   | { type: 'finish' }
+  /** A turn that was running when the page loaded has finished; take the saved result. */
+  | { type: 'reload'; state: StateResponse }
   | { type: 'highlight-expired'; seq: number };
 
 export function initSession(initial: StateResponse): SessionState {
@@ -92,6 +94,8 @@ export function reduceSession(state: SessionState, action: SessionAction): Sessi
       return applyEvent(state, action.event);
     case 'fail':
       return appendError(state, action.message);
+    case 'reload':
+      return { ...state, tools: action.state.tools, entries: action.state.transcript, streaming: false, optimisticId: null };
     case 'finish':
       return state.streaming || state.optimisticId !== null
         ? { ...state, streaming: false, optimisticId: null }

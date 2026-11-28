@@ -365,8 +365,10 @@ export function App() {
   };
 
   const reset = async () => {
-    stopStream();
+    // The server refuses while a reply is running. Ask first, so a refusal leaves the
+    // chat exactly as it was instead of cut off from its own stream.
     await resetDemo();
+    stopStream();
     storePersona(null);
     setPersona(null);
     setLoad(null);

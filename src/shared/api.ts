@@ -63,6 +63,8 @@ export interface StateResponse {
   guide: DemoGuide;
   /** How many investigations this identity has on record, across all of its chats. */
   runs: number;
+  /** A turn for this identity is still running on the server, e.g. after a page refresh. */
+  busy: boolean;
   /** Connection details for pointing an external MCP client at this identity. */
   mcp: { url: string; token: string };
 }

@@ -16,6 +16,15 @@ const HOUR_MS = 3_600_000;
 const BACKFILL_HOURS = 9 * 24;
 const TOP_UP_INTERVAL_MS = 10 * 60_000;
 const WATERMARK_KEY = 'seed:last_hour';
+const HOURS_KEY = 'seed:hours';
+/** Hours sent side by side. */
+const HOURS_PER_BATCH = 8;
+/** The newest hours that must be in before a read is worth making. */
+const RECENT_HOURS = 48;
+/** The longest a tool call waits for those hours. */
+const MAX_WAIT_MS = 8000;
+/** Sentry takes a moment to make a new event searchable. */
+const INDEXING_GRACE_MS = 3500;
 
 interface Frame {
   filename: string;
@@ -164,40 +173,111 @@ async function send(dsn: Dsn, event: { event_id?: string }): Promise<boolean> {
   return res.ok;
 }
 
-let lastTopUp = 0;
-let running: Promise<number> | undefined;
+const kv = schema.kv;
+const readKv = (key: string): string | undefined => db.select().from(kv).where(eq(kv.key, key)).get()?.value;
+const writeKv = (key: string, value: string): void =>
+  void db.insert(kv).values({ key, value }).onConflictDoUpdate({ target: kv.key, set: { value } }).run();
 
-/** Sends events for every completed hour since the last top-up. Returns how many were sent. */
+/** Hours already sent, within the backfill window. */
+function sentHours(oldest: number, newest: number): Set<number> {
+  const stored = readKv(HOURS_KEY);
+  if (stored) return new Set((JSON.parse(stored) as number[]).filter((hour) => hour >= oldest && hour <= newest));
+  // Before hours were tracked one by one there was a single high-water mark.
+  const watermark = Number(readKv(WATERMARK_KEY) ?? 0);
+  const hours = new Set<number>();
+  for (let hour = oldest; hour <= Math.min(watermark, newest); hour++) hours.add(hour);
+  return hours;
+}
+
+interface TopUp {
+  /** Resolves with the number of events sent once every missing hour has been tried. */
+  done: Promise<number>;
+  /** Resolves once the newest hours, the ones a "last 24 hours" question reads, are in. */
+  recent: Promise<void>;
+}
+
+let lastTopUp = 0;
+let lastSentAt = 0;
+let running: TopUp | undefined;
+
+/**
+ * Sends events for every completed hour that has not been sent yet, newest first. After
+ * the Sprite has slept for a day, the hours a visitor is about to ask about arrive in
+ * the first second instead of after the whole backlog.
+ */
+function startTopUp(dsn: Dsn): TopUp {
+  const newest = Math.floor(Date.now() / HOUR_MS) - 1;
+  const oldest = newest - BACKFILL_HOURS + 1;
+  const sent = sentHours(oldest, newest);
+  const missing: number[] = [];
+  for (let hour = newest; hour >= oldest; hour--) if (!sent.has(hour)) missing.push(hour);
+
+  let markRecent!: () => void;
+  const recent = new Promise<void>((resolve) => (markRecent = resolve));
+
+  const done = (async () => {
+    let total = 0;
+    for (let index = 0; index < missing.length; index += HOURS_PER_BATCH) {
+      const batch = missing.slice(index, index + HOURS_PER_BATCH);
+      const results = await Promise.all(
+        batch.map(async (hour) => {
+          const events = SCENARIOS.flatMap((scenario) => eventsForHour(scenario, hour));
+          const accepted = await Promise.all(events.map((event) => send(dsn, event).catch(() => false)));
+          return { hour, count: events.length, ok: !accepted.includes(false) };
+        }),
+      );
+      for (const result of results) {
+        if (!result.ok) continue;
+        sent.add(result.hour);
+        total += result.count;
+      }
+      if (results.some((result) => result.count > 0)) lastSentAt = Date.now();
+      writeKv(HOURS_KEY, JSON.stringify([...sent]));
+      if (index + HOURS_PER_BATCH >= RECENT_HOURS) markRecent();
+      if (results.some((result) => !result.ok)) {
+        console.warn('[seed] Sentry rejected some events; the next top-up retries those hours');
+        break;
+      }
+    }
+    if (total) console.log(`[seed] sent ${total} synthetic events to Sentry`);
+    return total;
+  })().finally(() => {
+    markRecent();
+    running = undefined;
+  });
+
+  return { done, recent };
+}
+
+/** Sends events for every completed hour not yet sent. Returns how many were sent. */
 export function topUpTraffic(force = false): Promise<number> {
   const dsn = parseDsn(env.sentry.seedDsn);
   if (!dsn) return Promise.resolve(0);
-  if (running) return running;
+  if (running) return running.done;
   if (!force && Date.now() - lastTopUp < TOP_UP_INTERVAL_MS) return Promise.resolve(0);
   lastTopUp = Date.now();
+  running = startTopUp(dsn);
+  return running.done;
+}
 
-  running = (async () => {
-    const lastCompleteHour = Math.floor(Date.now() / HOUR_MS) - 1;
-    const stored = db.select().from(schema.kv).where(eq(schema.kv.key, WATERMARK_KEY)).get();
-    const from = Math.max(Number(stored?.value ?? 0) + 1, lastCompleteHour - BACKFILL_HOURS + 1);
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-    let sent = 0;
-    for (let hour = from; hour <= lastCompleteHour; hour++) {
-      const events = SCENARIOS.flatMap((scenario) => eventsForHour(scenario, hour));
-      const results = await Promise.all(events.map((event) => send(dsn, event).catch(() => false)));
-      if (results.includes(false)) {
-        console.warn(`[seed] Sentry rejected events for hour ${hour}; will retry on the next top-up`);
-        break;
-      }
-      sent += events.length;
-      db.insert(schema.kv)
-        .values({ key: WATERMARK_KEY, value: String(hour) })
-        .onConflictDoUpdate({ target: schema.kv.key, set: { value: String(hour) } })
-        .run();
-    }
-    if (sent) console.log(`[seed] sent ${sent} synthetic events to Sentry`);
-    return sent;
-  })().finally(() => {
-    running = undefined;
-  });
-  return running;
+/**
+ * Call before reading Sentry. If a top-up is under way it waits, briefly, for the
+ * newest hours to be sent and for Sentry to index them, so the first question after a
+ * long sleep does not read an empty window. Returns true if it had to wait.
+ */
+export async function recentTrafficReady(): Promise<boolean> {
+  void topUpTraffic().catch(() => {});
+  let waited = false;
+  if (running) {
+    waited = true;
+    await Promise.race([running.recent, sleep(MAX_WAIT_MS)]);
+  }
+  const settle = INDEXING_GRACE_MS - (Date.now() - lastSentAt);
+  if (settle > 0) {
+    waited = true;
+    await sleep(settle);
+  }
+  return waited;
 }

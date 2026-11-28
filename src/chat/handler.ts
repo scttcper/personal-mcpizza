@@ -124,8 +124,11 @@ export async function runChat(user: User, text: string, emit: (event: ChatEvent)
     push({ kind: 'user', id: crypto.randomUUID(), text });
     messages.push({ role: 'user', content: text });
 
-    // List first: it reconnects if the server no longer knows our session.
-    let known = new Set((await listTools(user)).map((tool) => tool.name));
+    // List first: it reconnects if the server no longer knows our session. Send the list
+    // too, in case a tool was learned from another client while this page sat idle.
+    const current = await listTools(user);
+    emit({ type: 'tools', tools: current, added: [] });
+    let known = new Set(current.map((tool) => tool.name));
     const session = await mcpSession(user);
     let catalogWaiters: (() => void)[] = [];
 

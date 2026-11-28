@@ -173,6 +173,7 @@ function stateOf(persona: Persona, request: Request): StateResponse {
     transcript: workspace.transcript,
     guide: workspace.guide,
     runs: workspace.turns,
+    busy: false,
     mcp: { url: `${new URL(request.url).origin}/mcp`, token: `mock-${persona}-token` },
   };
 }

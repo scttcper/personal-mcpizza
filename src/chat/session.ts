@@ -18,9 +18,30 @@ export interface McpSession {
   onToolsChanged: Set<() => void>;
 }
 
-const sessions = new Map<string, Promise<McpSession>>();
+interface Held {
+  session: Promise<McpSession>;
+  lastUsed: number;
+}
 
-async function open(user: User): Promise<McpSession> {
+const sessions = new Map<string, Held>();
+
+/** Each session holds a loopback notification stream, so they are not kept forever. */
+const IDLE_MS = 10 * 60_000;
+const MAX_SESSIONS = 120;
+
+function close(userId: string, held: Held): void {
+  if (sessions.get(userId) === held) sessions.delete(userId);
+  held.session.then((s) => s.client.close()).catch(() => {});
+}
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [userId, held] of sessions) {
+    if (now - held.lastUsed > IDLE_MS) close(userId, held);
+  }
+}, 60_000).unref();
+
+async function open(user: User, onClosed: () => void): Promise<McpSession> {
   const onToolsChanged = new Set<() => void>();
   const client = new Client(
     { name: 'personal-mcpizza-terminal', version: '0.1.0' },
@@ -40,28 +61,39 @@ async function open(user: User): Promise<McpSession> {
   const transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${env.port}/mcp`), {
     requestInit: { headers: { Authorization: `Bearer ${user.token}` } },
   });
-  transport.onclose = () => sessions.delete(user.id);
+  transport.onclose = onClosed;
   await client.connect(transport);
   return { client, onToolsChanged };
 }
 
 export function mcpSession(user: User): Promise<McpSession> {
-  let session = sessions.get(user.id);
-  if (!session) {
-    session = open(user).catch((error) => {
-      sessions.delete(user.id);
+  let held = sessions.get(user.id);
+  if (!held) {
+    // Make room first: the least recently used identity reconnects on its next visit.
+    if (sessions.size >= MAX_SESSIONS) {
+      const [oldestId, oldest] = [...sessions].reduce((a, b) => (a[1].lastUsed <= b[1].lastUsed ? a : b));
+      close(oldestId, oldest);
+    }
+    const mine: Held = { session: undefined as unknown as Promise<McpSession>, lastUsed: Date.now() };
+    // Only forget this session. A late close from an old transport must not evict its replacement.
+    const forget = () => {
+      if (sessions.get(user.id) === mine) sessions.delete(user.id);
+    };
+    mine.session = open(user, forget).catch((error) => {
+      forget();
       throw error;
     });
-    sessions.set(user.id, session);
+    sessions.set(user.id, mine);
+    held = mine;
   }
-  return session;
+  held.lastUsed = Date.now();
+  return held.session;
 }
 
 /** Drops a session so the next call reconnects, e.g. after the server forgot it. */
 export function resetMcpSession(user: User): void {
-  const session = sessions.get(user.id);
-  sessions.delete(user.id);
-  session?.then((s) => s.client.close()).catch(() => {});
+  const held = sessions.get(user.id);
+  if (held) close(user.id, held);
 }
 
 const toToolInfo = (tool: Tool): ToolInfo => ({

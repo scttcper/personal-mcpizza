@@ -5,6 +5,7 @@ import { sentryVia } from '../connectors/sentry.ts';
 import { db, schema } from '../db/index.ts';
 import { env } from '../env.ts';
 import { llmVia } from '../llm.ts';
+import { recentTrafficReady } from '../seed/traffic.ts';
 import type { LearnedFrom, ToolInfo } from '../shared/api.ts';
 import { execute, type Execution, type StepTrace } from '../workflow/executor.ts';
 import { HOURS_MAX, HOURS_MIN, type Params, type Plan, type Row, type SourceStep } from '../workflow/schema.ts';
@@ -114,9 +115,12 @@ export function listLearnedTools(ownerId: string): LearnedTool[] {
  * Asking again straight away is a retry and replaces the earlier run. Asking for a
  * different window, or the same thing tomorrow, is a new run.
  */
-function requestKey(signature: string, params: Params, now = new Date()): string {
+function requestKey(signature: string, params: Params, question: string, now = new Date()): string {
   const sorted = Object.entries(params).toSorted(([a], [b]) => a.localeCompare(b));
-  return sha256(`${signature}|${JSON.stringify(sorted)}|${now.toISOString().slice(0, 10)}`).slice(0, 32);
+  // A workflow with no parameters has nothing else to tell two requests apart, so the
+  // wording does: asking the same thing in new words is a second run.
+  const wording = sorted.length === 0 ? question.trim().toLowerCase().replace(/\s+/g, ' ') : '';
+  return sha256(`${signature}|${JSON.stringify(sorted)}|${now.toISOString().slice(0, 10)}|${wording}`).slice(0, 32);
 }
 
 /** Where a step's read went: a Sprites connector, the billing table, or nowhere for a transform. */
@@ -146,6 +150,20 @@ async function toResult(params: Params, execution: Execution): Promise<WorkflowR
 /** A stored `learnedFrom` entry, whichever shape it was written in. */
 export const toLearnedFrom = (entry: LearnedFrom | string): LearnedFrom =>
   typeof entry === 'string' ? { question: entry, params: {} } : entry;
+
+/**
+ * The demo's Sentry project is topped up when someone arrives. A plan that reads Sentry
+ * waits for the newest hours to land first, so it does not answer from an empty window.
+ */
+async function freshTraffic(plan: Plan, report: Report): Promise<void> {
+  if (!plan.steps.some((step) => step.op.startsWith('sentry_'))) return;
+  const timer = setTimeout(() => report('Catching up on recent errors'), 400);
+  try {
+    await recentTrafficReady();
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** Most recent run of each distinct workflow, so the planner can recognize a repeat. */
 function priorRuns(userId: string): PriorRun[] {
@@ -194,6 +212,15 @@ async function promote(userId: string, signature: string, report: Report): Promi
 
   report('Naming and publishing a new tool');
   const naming = await nameTool({ questions: [earlier.question, latest.question], definition });
+
+  // Naming takes a second or two. If the user started over meanwhile, the runs are gone
+  // and so is the reason to publish.
+  const stillThere = db
+    .select({ id: runs.id })
+    .from(runs)
+    .where(and(eq(runs.userId, userId), eq(runs.signature, signature)))
+    .all();
+  if (![earlier.id, latest.id].every((id) => stillThere.some((run) => run.id === id))) return undefined;
 
   const properties: NonNullable<ToolInfo['inputSchema']['properties']> = {};
   const required: string[] = [];
@@ -250,6 +277,7 @@ export async function investigate(userId: string, question: string, report: Repo
   const plan = await planQuestion(question, priorRuns(userId));
   const planning = { model: env.llm.plannerModel, ms: Math.round(performance.now() - planStarted), via: await llmVia() };
 
+  await freshTraffic(plan, report);
   const execution = await execute(plan, plan.params, liveSources, narrateReads(report));
   const signature = signatureOf(plan);
 
@@ -263,7 +291,7 @@ export async function investigate(userId: string, question: string, report: Repo
     createdAt: new Date(),
   };
   db.insert(runs)
-    .values({ id: crypto.randomUUID(), userId, requestKey: requestKey(signature, plan.params), ...record })
+    .values({ id: crypto.randomUUID(), userId, requestKey: requestKey(signature, plan.params, question), ...record })
     // A retry of the same request replaces its earlier run rather than counting twice.
     .onConflictDoUpdate({ target: [runs.userId, runs.requestKey], set: record })
     .run();
@@ -325,6 +353,7 @@ export async function runLearnedTool(
     params[param] = number;
   }
 
+  await freshTraffic(tool.definition, report);
   const execution = await execute(tool.definition, params, liveSources, narrateReads(report));
   return toResult(params, execution);
 }

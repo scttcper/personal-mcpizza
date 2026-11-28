@@ -274,6 +274,34 @@ export function Chat({
   const [state, dispatch] = useReducer(reduceSession, initial, initSession);
   const { entries, streaming, tools, highlight } = state;
   const [openTool, setOpenTool] = useState<string>();
+  // The page was loaded while a turn was still running on the server (a refresh, or a
+  // switch away and back). Poll until it has been saved, then show its result.
+  const [catchingUp, setCatchingUp] = useState(initial.busy);
+
+  useEffect(() => {
+    if (!catchingUp) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const check = async () => {
+      try {
+        const fresh = await fetchState(persona);
+        if (cancelled) return;
+        if (!fresh.busy) {
+          dispatch({ type: 'reload', state: fresh });
+          setCatchingUp(false);
+          return;
+        }
+      } catch {
+        // Try again on the next tick.
+      }
+      if (!cancelled) timer = setTimeout(check, 1500);
+    };
+    timer = setTimeout(check, 1500);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [catchingUp, persona]);
 
   useEffect(
     () => () => {
@@ -318,7 +346,8 @@ export function Chat({
         if (event.type === 'item' && event.item.kind === 'tool') {
           const tool = learnedTool(event.item.result);
           if (tool) learned.add(tool.name);
-        } else if (event.type === 'tools') {
+        } else if (event.type === 'tools' && event.added.length > 0) {
+          // Every turn opens with the current list; only one that adds a tool counts here.
           sawTools = true;
         } else if (event.type === 'done') {
           sawDone = true;
@@ -337,7 +366,7 @@ export function Chat({
 
   const send = (text: string): boolean => {
     const message = text.trim();
-    if (!message || stale || streamRef.current) return false;
+    if (!message || stale || catchingUp || streamRef.current) return false;
     const controller = new AbortController();
     streamRef.current = controller;
     dispatch({ type: 'send', id: `local-user-${++localIds}`, text: message });
@@ -345,7 +374,7 @@ export function Chat({
     return true;
   };
 
-  const busy = streaming || stale;
+  const busy = streaming || stale || catchingUp;
   const guide = guideState({ persona, guide: initial.guide, runs: initial.runs, tools, entries });
   const act = (action: GuideAction) => {
     if (action.kind === 'prompt') send(action.text);
@@ -353,7 +382,7 @@ export function Chat({
     else onPersona(action.to);
   };
   // A running tool call already shows progress on its own line.
-  const thinking = streaming && running.size === 0;
+  const thinking = (streaming && running.size === 0) || catchingUp;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col md:flex-row" inert={stale}>
@@ -367,7 +396,7 @@ export function Chat({
         onOpenName={setOpenTool}
       />
       <section aria-label="Conversation" className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {entries.length === 0 ? (
+        {entries.length === 0 && !catchingUp ? (
           <Walkthrough persona={persona} step={guide.step} action={guide.action} disabled={busy} onAction={act} />
         ) : (
           // Follow the reply while it streams. Afterwards, expanding a call must not move the view.

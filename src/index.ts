@@ -9,7 +9,7 @@ import { listTools } from './chat/session.ts';
 import { connectorStatus } from './connectors/gateway.ts';
 import { prepareDatabase } from './db/index.ts';
 import { env } from './env.ts';
-import { isPersona, isWorkspaceId, newWorkspaceId, userFor, type User } from './identity.ts';
+import { isPersona, isWorkspaceId, newWorkspaceId, userFor, workspaceExists, type User } from './identity.ts';
 import { countRuns, forgetUser } from './learner/learner.ts';
 import { allowChatMessage, allowNewWorkspace } from './limits.ts';
 import { handleMcp, liveSessionCount } from './mcp/server.ts';
@@ -52,14 +52,18 @@ app.use('/api/*', bodyLimit({ maxSize: 32 * 1024, onError: tooLarge }));
 
 app.all('/mcp', handleMcp);
 
-app.get('/healthz', async (c) =>
-  c.json({ ok: true, sessions: liveSessionCount(), connectors: await connectorStatus() }),
-);
+app.get('/healthz', async (c) => {
+  // An uptime check doubles as the heartbeat that keeps the demo's Sentry data recent.
+  void topUpTraffic().catch((error) => console.warn('[seed] top-up failed', error));
+  return c.json({ ok: true, sessions: liveSessionCount(), connectors: await connectorStatus() });
+});
 
 // Every browser gets its own workspace, so judges cannot see each other's catalogs.
 app.use('/api/*', async (c, next) => {
   let workspace = getCookie(c, COOKIE);
-  if (!isWorkspaceId(workspace)) {
+  // A well-formed id we never issued is a new arrival too, or anyone could mint ids to
+  // dodge the per-workspace limits.
+  if (!isWorkspaceId(workspace) || !workspaceExists(workspace)) {
     if (!allowNewWorkspace(clientAddress(c))) {
       return c.json({ error: 'Too many new sessions from this network. Try again in an hour.' }, 429);
     }
@@ -95,6 +99,7 @@ async function stateFor(c: Context<Env>, user: User): Promise<StateResponse> {
     transcript: loadConversation(user.id).transcript,
     guide: GUIDES[user.persona],
     runs: countRuns(user.id),
+    busy: isBusy(user.id),
     mcp: { url: `${publicOrigin(c)}/mcp`, token: user.token },
   };
 }

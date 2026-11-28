@@ -23,6 +23,11 @@ export function userFor(workspace: string, persona: Persona): User {
   return db.select().from(users).where(eq(users.id, id)).get()!;
 }
 
+/** Whether this server issued the workspace: it has identities on record. */
+export function workspaceExists(workspace: string): boolean {
+  return db.select({ id: users.id }).from(users).where(eq(users.workspace, workspace)).limit(1).get() !== undefined;
+}
+
 export function userByToken(token: string): User | undefined {
   return db.select().from(users).where(eq(users.token, token)).get();
 }

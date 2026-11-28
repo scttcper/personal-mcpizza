@@ -58,9 +58,13 @@ export function guideState(input: {
   const usedLearned = calls.some((call) => call.kind === 'tool' && learned.has(call.name));
 
   if (learned.size === 0) {
-    return investigated
-      ? { step: 1, action: { kind: 'prompt', text: input.guide.repeat } }
-      : { step: 0, action: { kind: 'prompt', text: input.guide.first } };
+    if (!investigated) return { step: 0, action: { kind: 'prompt', text: input.guide.first } };
+    // "Again" has to be the same workflow over a different window. If the last thing asked
+    // was already the repeat prompt (say they began with another example), asking it once
+    // more would only count as a retry, so offer the first prompt as the second run.
+    const lastAsked = input.entries.findLast((entry) => entry.kind === 'user');
+    const text = lastAsked?.kind === 'user' && lastAsked.text === input.guide.repeat ? input.guide.first : input.guide.repeat;
+    return { step: 1, action: { kind: 'prompt', text } };
   }
   if (!usedLearned) {
     // The point of this step is that the tool survives a new chat, so clear the old one first.

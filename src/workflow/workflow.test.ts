@@ -91,6 +91,19 @@ describe('signature', () => {
     expect(signatureOf(renamed)).toBe(signatureOf(paidImpact(24)));
   });
 
+  test('follows a renamed aggregate into the steps that read it', () => {
+    const counted = (alias: string): Plan => ({
+      params: { hours: 24 },
+      steps: [
+        { id: 'events', op: 'sentry_events', query: '', environment: 'production', window: { param: 'hours', offset: 0 } },
+        { id: 'by_issue', op: 'group', from: 'events', by: ['issue'], aggregates: [{ fn: 'count', field: null, as: alias }] },
+        { id: 'out', op: 'select', from: 'by_issue', fields: ['issue', alias] },
+      ],
+      result: 'out',
+    });
+    expect(signatureOf(counted('hits'))).toBe(signatureOf(counted('events')));
+  });
+
   test('separates different workflows', () => {
     expect(signatureOf(trend(48))).not.toBe(signatureOf(paidImpact(48)));
     const staging = paidImpact(24);
@@ -145,6 +158,51 @@ describe('execute', () => {
       '2026-11-24T12:00:00.000Z..2026-11-26T12:00:00.000Z',
       '2026-11-26T12:00:00.000Z..2026-11-28T12:00:00.000Z',
     ]);
+  });
+
+  test('grouping by the same columns in another order gives the same result hash', async () => {
+    const grouped = (by: string[]): Plan => ({
+      params: { hours: 24 },
+      steps: [
+        { id: 'events', op: 'sentry_events', query: '', environment: 'production', window: { param: 'hours', offset: 0 } },
+        { id: 'pairs', op: 'group', from: 'events', by, aggregates: [{ fn: 'count', field: null, as: 'n' }] },
+      ],
+      result: 'pairs',
+    });
+    const a = await execute(grouped(['issue', 'account_id']), { hours: 24 }, fakeSources(), { now: NOW });
+    const b = await execute(grouped(['account_id', 'issue']), { hours: 24 }, fakeSources(), { now: NOW });
+    expect(signatureOf(grouped(['issue', 'account_id']))).toBe(signatureOf(grouped(['account_id', 'issue'])));
+    expect(b.resultHash).toBe(a.resultHash);
+  });
+
+  test('refuses a join that multiplies into a runaway table', async () => {
+    const many = Array.from({ length: 200 }, (_, i) => event(String(i), 'acct_same'));
+    const selfJoin: Plan = {
+      params: { hours: 24 },
+      steps: [
+        { id: 'a', op: 'sentry_events', query: '', environment: 'production', window: { param: 'hours', offset: 0 } },
+        { id: 'b', op: 'sentry_events', query: 'x', environment: 'production', window: { param: 'hours', offset: 0 } },
+        { id: 'j', op: 'join', left: 'a', right: 'b', left_key: 'account_id', right_key: 'account_id' },
+      ],
+      result: 'j',
+    };
+    await expect(execute(selfJoin, { hours: 24 }, fakeSources({ sentryEvents: async () => many }), { now: NOW })).rejects.toThrow(
+      /Narrow the question/,
+    );
+  });
+
+  test('reads an environment in lower case, matching the signature', async () => {
+    const seen: (string | null)[] = [];
+    const sources = fakeSources({
+      sentryCount: async ({ environment }) => {
+        seen.push(environment);
+        return [{ count: 1 }];
+      },
+    });
+    const plan = trend(24);
+    (plan.steps[0] as { environment: string }).environment = 'Production';
+    await execute(plan, { hours: 24 }, sources, { now: NOW });
+    expect(new Set(seen)).toEqual(new Set(['production']));
   });
 
   test('replaying recorded rows reproduces the run without connectors', async () => {

@@ -24,43 +24,76 @@ const canonicalSource = (step: SourceStep): Canonical => {
   }
 };
 
+interface Resolved {
+  canonical: Canonical;
+  /** What a later step sees a column as: an aggregate's alias maps to what it computes. */
+  names: Map<string, string>;
+}
+
 /**
  * A step expanded into the tree of everything it depends on. Step ids, step order,
- * output column aliases and unused steps all disappear, so two plans that do the same
- * work have the same canonical form however the planner happened to spell them.
+ * unused steps and aggregate aliases all disappear, including where a later step reads
+ * an alias, so two plans that do the same work have the same canonical form however
+ * the planner happened to spell them.
  */
-function canonicalStep(plan: Plan, id: string): Canonical {
+function resolveStep(plan: Plan, id: string): Resolved {
   const step = plan.steps.find((s) => s.id === id);
   if (!step) throw new Error(`Step "${id}" is not defined`);
   switch (step.op) {
-    case 'join':
+    case 'join': {
+      const left = resolveStep(plan, step.left);
+      const right = resolveStep(plan, step.right);
       return {
-        op: step.op,
-        left: canonicalStep(plan, step.left),
-        right: canonicalStep(plan, step.right),
-        left_key: step.left_key,
-        right_key: step.right_key,
+        canonical: {
+          op: step.op,
+          left: left.canonical,
+          right: right.canonical,
+          left_key: left.names.get(step.left_key) ?? step.left_key,
+          right_key: right.names.get(step.right_key) ?? step.right_key,
+        },
+        names: new Map([...right.names, ...left.names]),
       };
-    case 'group':
+    }
+    case 'group': {
+      const from = resolveStep(plan, step.from);
+      const real = (column: string | null) => (column === null ? '' : (from.names.get(column) ?? column));
+      const by = step.by.map(real);
+      const aggregates = step.aggregates.map((a) => ({ alias: a.as, computes: `${a.fn}(${real(a.field)})` }));
       return {
-        op: step.op,
-        from: canonicalStep(plan, step.from),
-        by: step.by.toSorted(),
-        aggregates: step.aggregates.map((a) => `${a.fn}(${a.field ?? ''})`).toSorted(),
+        canonical: { op: step.op, from: from.canonical, by: by.toSorted(), aggregates: aggregates.map((a) => a.computes).toSorted() },
+        names: new Map([
+          ...step.by.map((column, index): [string, string] => [column, by[index]!]),
+          ...aggregates.map((a): [string, string] => [a.alias, a.computes]),
+        ]),
       };
-    case 'compare':
+    }
+    case 'compare': {
+      const current = resolveStep(plan, step.current);
+      const previous = resolveStep(plan, step.previous);
       return {
-        op: step.op,
-        current: canonicalStep(plan, step.current),
-        previous: canonicalStep(plan, step.previous),
-        field: step.field,
+        canonical: {
+          op: step.op,
+          current: current.canonical,
+          previous: previous.canonical,
+          field: current.names.get(step.field) ?? step.field,
+        },
+        names: new Map(),
       };
-    case 'select':
-      return { op: step.op, from: canonicalStep(plan, step.from), fields: step.fields.toSorted() };
+    }
+    case 'select': {
+      const from = resolveStep(plan, step.from);
+      const fields = step.fields.map((column) => from.names.get(column) ?? column);
+      return {
+        canonical: { op: step.op, from: from.canonical, fields: fields.toSorted() },
+        names: new Map(step.fields.map((column, index): [string, string] => [column, fields[index]!])),
+      };
+    }
     default:
-      return canonicalSource(step);
+      return { canonical: canonicalSource(step), names: new Map() };
   }
 }
+
+const canonicalStep = (plan: Plan, id: string): Canonical => resolveStep(plan, id).canonical;
 
 /**
  * Identifies a workflow independent of its parameter values: the same investigation

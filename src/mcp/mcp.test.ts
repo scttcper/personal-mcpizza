@@ -47,6 +47,24 @@ test('rejects requests without a valid bearer token', async () => {
   expect(res.status).toBe(401);
 });
 
+test('a workspace id the server never issued is replaced, not trusted', async () => {
+  const state = (cookie?: string) =>
+    fetch(`http://127.0.0.1:${PORT}/api/state?persona=founder`, { headers: cookie ? { Cookie: cookie } : {} });
+
+  const forged = await state(`mcpizza_ws=${'ab'.repeat(16)}`);
+  expect(forged.status).toBe(200);
+  const issued = forged.headers.get('set-cookie')?.match(/mcpizza_ws=([a-f0-9]{32})/)?.[1];
+  expect(issued).toBeDefined();
+  expect(issued).not.toBe('ab'.repeat(16));
+
+  // The id it issued is honoured from then on: same identity, no new cookie.
+  const first = (await forged.json()) as { mcp: { token: string }; busy: boolean };
+  const again = await state(`mcpizza_ws=${issued}`);
+  expect(again.headers.get('set-cookie')).toBeNull();
+  expect(((await again.json()) as typeof first).mcp.token).toBe(first.mcp.token);
+  expect(first.busy).toBe(false);
+});
+
 test('a published tool reaches only its owner, live', async () => {
   const workspace = identity.newWorkspaceId();
   const founderUser = identity.userFor(workspace, 'founder');

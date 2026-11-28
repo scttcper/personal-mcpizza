@@ -49,6 +49,8 @@ export interface ExecuteOptions {
 }
 
 const HOUR_MS = 3_600_000;
+/** A many-to-many join multiplies rows. Past this it is a runaway plan, not an answer. */
+const MAX_JOIN_ROWS = 20_000;
 
 function rangeFor(step: Extract<SourceStep, { window: unknown }>, params: Params, now: Date): TimeRange {
   const hours = params[step.window.param];
@@ -65,10 +67,16 @@ function join(left: Row[], right: Row[], leftKey: string, rightKey: string): Row
     right.filter((row) => cellKey(row[rightKey]) !== null),
     (row) => cellKey(row[rightKey])!,
   );
-  return left.flatMap((row) => {
+  const out: Row[] = [];
+  for (const row of left) {
     const key = cellKey(row[leftKey]);
-    return key === null ? [] : (index.get(key) ?? []).map((match) => ({ ...match, ...row }));
-  });
+    if (key === null) continue;
+    for (const match of index.get(key) ?? []) {
+      if (out.length >= MAX_JOIN_ROWS) throw new Error(`That join matches more than ${MAX_JOIN_ROWS} row pairs. Narrow the question.`);
+      out.push({ ...match, ...row });
+    }
+  }
+  return out;
 }
 
 function group(rows: Row[], step: Extract<Step, { op: 'group' }>): Row[] {
@@ -120,14 +128,22 @@ export async function execute(plan: Plan, params: Params, sources: Sources, opti
   const sourceReads = new Map<string, Promise<Row[]>>();
   const results = new Map<string, Promise<Row[]>>();
 
+  // Read with the same normalized environment the signature and source key use, so
+  // "Production" and "production" are one read of one environment.
+  const sentryRead = (step: Extract<SourceStep, { window: unknown }>) => ({
+    query: step.query,
+    environment: step.environment?.trim().toLowerCase() || null,
+    range: rangeFor(step, params, now),
+  });
+
   const readSource = (step: SourceStep): Promise<Row[]> => {
     switch (step.op) {
       case 'sentry_events':
-        return sources.sentryEvents({ query: step.query, environment: step.environment, range: rangeFor(step, params, now) });
+        return sources.sentryEvents(sentryRead(step));
       case 'sentry_count':
-        return sources.sentryCount({ query: step.query, environment: step.environment, range: rangeFor(step, params, now) });
+        return sources.sentryCount(sentryRead(step));
       case 'sentry_issue_frames':
-        return sources.sentryIssueFrames({ query: step.query, environment: step.environment, range: rangeFor(step, params, now) });
+        return sources.sentryIssueFrames(sentryRead(step));
       case 'billing_accounts':
         return sources.billingAccounts({ status: step.status, paidOnly: step.paid_only });
       case 'github_pr_files':
@@ -204,9 +220,11 @@ export async function execute(plan: Plan, params: Params, sources: Sources, opti
 }
 
 /**
- * Hash of the row values alone. Column names and order are presentation, so two plans
- * with the same signature produce the same hash for the same source rows.
+ * Hash of the row values alone. Column names, column order and row order are
+ * presentation, so two plans with the same signature produce the same hash for the
+ * same source rows even when they group or sort in a different order.
  */
 export function valueHash(rows: Row[]): string {
-  return sha256(JSON.stringify(rows.map((row) => Object.values(row).map((cell) => JSON.stringify(cell)).toSorted())));
+  const serialized = rows.map((row) => JSON.stringify(Object.values(row).map((cell) => JSON.stringify(cell)).toSorted()));
+  return sha256(JSON.stringify(serialized.toSorted()));
 }
