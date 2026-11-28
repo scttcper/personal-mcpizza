@@ -39,5 +39,12 @@ export const env = {
   limits: {
     messagesPerWorkspacePerDay: Number(str('LIMIT_WORKSPACE_DAILY', '80')),
     messagesPerDay: Number(str('LIMIT_GLOBAL_DAILY', '3000')),
+    investigationsPerUserPerDay: Number(str('LIMIT_INVESTIGATIONS_USER_DAILY', '60')),
+    investigationsPerDay: Number(str('LIMIT_INVESTIGATIONS_DAILY', '2000')),
+    toolCallsPerUserPerMinute: Number(str('LIMIT_TOOL_CALLS_USER_MINUTE', '30')),
+    workspacesPerAddressPerHour: Number(str('LIMIT_WORKSPACES_ADDRESS_HOURLY', '30')),
+    workspacesPerDay: Number(str('LIMIT_WORKSPACES_DAILY', '3000')),
+    modelCallsPerDay: Number(str('LIMIT_MODEL_CALLS_DAILY', '8000')),
+    concurrentChats: Number(str('LIMIT_CONCURRENT_CHATS', '12')),
   },
 } as const;

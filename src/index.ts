@@ -1,14 +1,17 @@
 import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { serveStatic } from 'hono/bun';
 import { getCookie, setCookie } from 'hono/cookie';
+import { secureHeaders } from 'hono/secure-headers';
 import { streamSSE } from 'hono/streaming';
-import { GUIDES, clearConversation, isBusy, loadConversation, runChat } from './chat/handler.ts';
+import { GUIDES, chatsInFlight, clearConversation, isBusy, loadConversation, runChat } from './chat/handler.ts';
 import { listTools } from './chat/session.ts';
 import { connectorStatus } from './connectors/gateway.ts';
 import { prepareDatabase } from './db/index.ts';
 import { env } from './env.ts';
 import { isPersona, isWorkspaceId, newWorkspaceId, userFor, type User } from './identity.ts';
 import { countRuns, forgetUser } from './learner/learner.ts';
+import { allowChatMessage, allowNewWorkspace } from './limits.ts';
 import { handleMcp, liveSessionCount } from './mcp/server.ts';
 import { topUpTraffic } from './seed/traffic.ts';
 import { PERSONAS, type ChatEvent, type StateResponse } from './shared/api.ts';
@@ -16,7 +19,6 @@ import { PERSONAS, type ChatEvent, type StateResponse } from './shared/api.ts';
 prepareDatabase();
 
 const COOKIE = 'mcpizza_ws';
-const DAY_MS = 86_400_000;
 
 type Env = { Variables: { workspace: string } };
 const app = new Hono<Env>();
@@ -25,6 +27,28 @@ app.onError((error, c) => {
   console.error('[http]', error);
   return c.json({ error: error instanceof Error ? error.message : 'Internal error' }, 500);
 });
+
+// The page loads only its own scripts and talks only to its own origin.
+app.use(
+  secureHeaders({
+    contentSecurityPolicy: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'"],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      imgSrc: ["'self'", 'data:'],
+      fontSrc: ["'self'", 'data:'],
+      connectSrc: ["'self'"],
+      objectSrc: ["'none'"],
+      baseUri: ["'self'"],
+      formAction: ["'self'"],
+      frameAncestors: ["'none'"],
+    },
+  }),
+);
+
+const tooLarge = (c: Context) => c.json({ error: 'Request body is too large.' }, 413);
+app.use('/mcp', bodyLimit({ maxSize: 256 * 1024, onError: tooLarge }));
+app.use('/api/*', bodyLimit({ maxSize: 32 * 1024, onError: tooLarge }));
 
 app.all('/mcp', handleMcp);
 
@@ -36,6 +60,9 @@ app.get('/healthz', async (c) =>
 app.use('/api/*', async (c, next) => {
   let workspace = getCookie(c, COOKIE);
   if (!isWorkspaceId(workspace)) {
+    if (!allowNewWorkspace(clientAddress(c))) {
+      return c.json({ error: 'Too many new sessions from this network. Try again in an hour.' }, 429);
+    }
     workspace = newWorkspaceId();
     setCookie(c, COOKIE, workspace, {
       httpOnly: true,
@@ -48,6 +75,11 @@ app.use('/api/*', async (c, next) => {
   c.set('workspace', workspace);
   await next();
 });
+
+/** The visitor's address as Fly's proxy reports it. Only used to throttle new sessions. */
+function clientAddress(c: Context): string {
+  return c.req.header('fly-client-ip') ?? c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ?? 'unknown';
+}
 
 function publicOrigin(c: Context): string {
   if (env.publicUrl) return env.publicUrl.replace(/\/+$/, '');
@@ -94,18 +126,6 @@ app.post('/api/reset', (c) => {
   return c.json({ ok: true });
 });
 
-/** Daily message budgets, so a public demo cannot run up an unbounded model bill. */
-const usage = { day: 0, total: 0, perWorkspace: new Map<string, number>() };
-function allowMessage(workspace: string): boolean {
-  const day = Math.floor(Date.now() / DAY_MS);
-  if (usage.day !== day) Object.assign(usage, { day, total: 0, perWorkspace: new Map() });
-  const used = usage.perWorkspace.get(workspace) ?? 0;
-  if (used >= env.limits.messagesPerWorkspacePerDay || usage.total >= env.limits.messagesPerDay) return false;
-  usage.perWorkspace.set(workspace, used + 1);
-  usage.total++;
-  return true;
-}
-
 app.post('/api/chat', async (c) => {
   const body = await c.req.json<{ persona?: unknown; message?: unknown }>().catch(() => ({ persona: undefined, message: undefined }));
   if (!isPersona(body.persona)) return c.json({ error: 'persona must be founder or engineer' }, 400);
@@ -115,7 +135,10 @@ app.post('/api/chat', async (c) => {
   const workspace = c.get('workspace');
   const user = userFor(workspace, body.persona);
   if (isBusy(user.id)) return c.json({ error: 'A response is still streaming for this chat.' }, 409);
-  if (!allowMessage(workspace)) return c.json({ error: 'This demo has reached its message limit for today.' }, 429);
+  if (chatsInFlight() >= env.limits.concurrentChats) {
+    return c.json({ error: 'The demo is busy right now. Try again in a moment.' }, 429);
+  }
+  if (!allowChatMessage(workspace)) return c.json({ error: 'This demo has reached its message limit for today.' }, 429);
 
   return streamSSE(c, async (stream) => {
     // The turn keeps running and is saved even if the browser disconnects mid-stream.

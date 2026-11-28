@@ -1,5 +1,6 @@
 import { ConnectorError, requestJson, resolveEndpoint, type Endpoint } from './connectors/gateway.ts';
 import { env } from './env.ts';
+import { allowModelCall } from './limits.ts';
 
 /** OpenAI-compatible chat completion types (the shape OpenRouter speaks). */
 export interface ToolCall {
@@ -69,6 +70,9 @@ export async function complete(options: {
 }): Promise<AssistantMessage> {
   const target = await llm();
   const { endpoint } = target;
+  if (!allowModelCall()) {
+    throw new ConnectorError(endpoint.provider, 'This demo has used its model budget for today. Try again tomorrow.');
+  }
   const body = {
     model: modelFor(endpoint.provider, options.model),
     messages: options.messages,

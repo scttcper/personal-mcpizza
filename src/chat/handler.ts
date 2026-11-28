@@ -102,6 +102,7 @@ export function clearConversation(userId: string): void {
 
 const busy = new Set<string>();
 export const isBusy = (userId: string): boolean => busy.has(userId);
+export const chatsInFlight = (): number => busy.size;
 
 /**
  * One chat turn: the model picks tools from the identity's live MCP catalog and every

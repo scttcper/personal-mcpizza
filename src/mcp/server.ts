@@ -13,6 +13,7 @@ import {
   runLearnedTool,
 } from '../learner/learner.ts';
 import { CannotPlanError } from '../learner/planner.ts';
+import { refuseToolCall } from '../limits.ts';
 
 export const LEARNED_META = 'mcpizza/learned';
 
@@ -59,6 +60,9 @@ const ok = (value: object): CallToolResult => ({
 const failed = (message: string): CallToolResult => ({ content: [{ type: 'text', text: message }], isError: true });
 
 async function callTool(userId: string, name: string, args: Record<string, unknown>): Promise<CallToolResult> {
+  // Counted here so the limits cover external MCP clients as well as the page.
+  const refusal = refuseToolCall(userId, name);
+  if (refusal) return failed(refusal);
   try {
     if (name === 'investigate') {
       const question = typeof args.question === 'string' ? args.question.trim() : '';
