@@ -256,7 +256,7 @@ export function Chat({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col md:flex-row" inert={stale}>
-      <ToolsPanel tools={tools} highlight={highlight} running={running} mcp={initial.mcp} />
+      <ToolsPanel persona={persona} tools={tools} highlight={highlight} running={running} mcp={initial.mcp} />
       <section aria-label="Conversation" className="flex min-h-0 min-w-0 flex-1 flex-col">
         {entries.length === 0 ? (
           <Welcome examples={initial.examples} disabled={busy} onPick={send} />

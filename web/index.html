@@ -1,18 +1,12 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="description" content="An MCP server that starts with one tool and learns new ones as you work." />
+    <meta name="color-scheme" content="dark" />
     <title>Personal MCPizza</title>
     <link rel="icon" href="data:," />
-    <script>
-      // Follow the system theme before first paint.
-      const dark = matchMedia('(prefers-color-scheme: dark)');
-      const apply = () => document.documentElement.classList.toggle('dark', dark.matches);
-      apply();
-      dark.addEventListener('change', apply);
-    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -128,6 +128,8 @@
   }
   html {
     @apply font-sans;
+    /* The page is dark only: index.html sets the `dark` class. */
+    color-scheme: dark;
   }
 }
 

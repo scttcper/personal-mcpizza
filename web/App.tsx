@@ -72,8 +72,9 @@ function Header({
       <h1 className="text-sm font-semibold whitespace-nowrap">Personal MCPizza</h1>
       {pending && <Spinner className="text-muted-foreground" />}
       <div className="ml-auto flex items-center gap-2">
+        <span className="text-sm text-muted-foreground max-sm:hidden">Signed in as</span>
         <ToggleGroup
-          aria-label="Identity"
+          aria-label="Signed in as"
           variant="outline"
           size="sm"
           spacing={0}
@@ -85,7 +86,11 @@ function Header({
           }}
         >
           {PERSONA_OPTIONS.map((option) => (
-            <ToggleGroupItem key={option.id} value={option.id}>
+            <ToggleGroupItem
+              key={option.id}
+              value={option.id}
+              className="aria-pressed:bg-primary aria-pressed:text-primary-foreground aria-pressed:hover:bg-primary/90"
+            >
               {option.label}
             </ToggleGroupItem>
           ))}

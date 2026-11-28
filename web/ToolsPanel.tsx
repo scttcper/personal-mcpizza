@@ -20,7 +20,7 @@ import {
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '@/components/ui/item';
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
-import type { StateResponse, ToolInfo } from '../src/shared/api.ts';
+import type { Persona, StateResponse, ToolInfo } from '../src/shared/api.ts';
 import { toolParams } from './util.ts';
 
 const ADDED = 'animate-row-added motion-reduce:animate-none';
@@ -89,11 +89,13 @@ function ConnectDialog({ mcp }: { mcp: StateResponse['mcp'] }) {
 }
 
 export function ToolsPanel({
+  persona,
   tools,
   highlight,
   running,
   mcp,
 }: {
+  persona: Persona;
   tools: ToolInfo[];
   highlight: { names: readonly string[]; seq: number };
   running: ReadonlySet<string>;
@@ -112,6 +114,10 @@ export function ToolsPanel({
           <ConnectDialog mcp={mcp} />
         </div>
       </div>
+      <p className="-mt-2 text-sm text-muted-foreground">
+        Only the {persona} can list or call these. The {persona === 'founder' ? 'engineer' : 'founder'} has a separate
+        catalog.
+      </p>
 
       {/* Narrow screens: the count and a compact list sit above the chat. */}
       <ul className="-mx-4 flex gap-1.5 overflow-x-auto px-4 md:hidden">
