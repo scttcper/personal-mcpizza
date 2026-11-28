@@ -113,6 +113,22 @@ export async function complete(options: {
 }
 
 /**
+ * Tool arguments sometimes arrive cut off just before the closing brace, with every
+ * field that matters already there. Try the usual endings before giving up.
+ */
+function parseArguments(raw: string): unknown {
+  const text = raw.trim() || '{}';
+  for (const ending of ['', '}', '"}', ']}', '}}']) {
+    try {
+      return JSON.parse(text + ending);
+    } catch {
+      // Try the next ending.
+    }
+  }
+  throw new SyntaxError('Unparseable tool arguments');
+}
+
+/**
  * Calls the model expecting a tool call and returns that tool's parsed arguments.
  * Current Claude models reject a forced `tool_choice`, so the prompt has to ask for the
  * call and a text answer gets one reminder. Now and then the arguments come back as
@@ -146,7 +162,7 @@ export async function completeWithTool<T>(options: {
     // Some providers hand the arguments back already parsed.
     const raw: unknown = call.function.arguments;
     try {
-      const args = (typeof raw === 'string' ? JSON.parse(raw || '{}') : raw) as T;
+      const args = (typeof raw === 'string' ? parseArguments(raw) : raw) as T;
       return { name: call.function.name, args, message };
     } catch {
       console.warn(`[llm] ${call.function.name} arguments were not valid JSON: ${String(raw).slice(0, 300)}`);

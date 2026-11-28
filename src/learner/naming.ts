@@ -10,11 +10,16 @@ export interface ToolNaming {
   paramDescriptions: Record<string, string>;
 }
 
-const NamingSchema = z.object({
-  name: z.string(),
-  description: z.string(),
-  param_descriptions: z.record(z.string(), z.string()).optional(),
-});
+const NamingSchema = z.object({ name: z.string(), description: z.string() });
+
+/** Inputs are described here rather than by the model: one less thing for it to get wrong. */
+const describeParam = (param: string): string =>
+  param === 'hours'
+    ? 'How many hours back to look, e.g. 24 for the last day or 168 for the last week.'
+    : `Value for ${param}.`;
+
+const describeParams = (definition: Plan): Record<string, string> =>
+  Object.fromEntries(Object.keys(definition.params).map((param) => [param, describeParam(param)]));
 
 const sanitize = (name: string): string =>
   name
@@ -45,7 +50,7 @@ function fallback(definition: Plan): ToolNaming {
   return {
     name: name.length >= 3 ? name : `workflow_${signatureOf(definition).slice(0, 4)}`,
     description: `Runs a saved ${definition.steps.map((step) => step.op).join(' → ')} workflow against live data.`,
-    paramDescriptions: { hours: 'How many hours back to look' },
+    paramDescriptions: describeParams(definition),
   };
 }
 
@@ -62,8 +67,7 @@ export async function nameTool(input: { questions: string[]; definition: Plan })
             'You name a reusable tool for a workflow a user has run twice. Call name_tool. ' +
             'name: snake_case, 2 to 4 words, a noun phrase for what the tool reports (for example paid_customer_impact, export_error_trend, issues_in_my_prs). ' +
             'No verbs like get or fetch, no mention of hours or time. ' +
-            'description: one sentence under 150 characters saying what it returns and which systems it reads. ' +
-            'param_descriptions: a short description for each parameter.',
+            'description: one sentence under 150 characters saying what it returns and which systems it reads.',
         },
         {
           role: 'user',
@@ -81,7 +85,6 @@ export async function nameTool(input: { questions: string[]; definition: Plan })
               properties: {
                 name: { type: 'string' },
                 description: { type: 'string' },
-                param_descriptions: { type: 'object', additionalProperties: { type: 'string' } },
               },
               required: ['name', 'description'],
             },
@@ -95,7 +98,7 @@ export async function nameTool(input: { questions: string[]; definition: Plan })
     return {
       name,
       description: parsed.description.trim().slice(0, 200),
-      paramDescriptions: { ...fallback(input.definition).paramDescriptions, ...parsed.param_descriptions },
+      paramDescriptions: describeParams(input.definition),
     };
   } catch (error) {
     console.warn('[learner] naming model failed, using fallback name', error);
