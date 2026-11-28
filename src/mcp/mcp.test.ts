@@ -108,5 +108,13 @@ test('a published tool reaches only its owner, live', async () => {
   });
   expect(stolen.status).toBe(403);
 
+  // Starting over removes the tool and tells the owner's live session.
+  learner.forgetUser(founderUser.id);
+  await Bun.sleep(300);
+  expect(founder.changes()).toBe(2);
+  expect(engineer.changes()).toBe(0);
+  expect(await founder.names()).toEqual(['investigate']);
+  expect(learner.countRuns(founderUser.id)).toBe(0);
+
   await Promise.all([founder.client.close(), engineer.client.close()]);
 });

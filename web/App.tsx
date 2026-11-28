@@ -1,33 +1,54 @@
-import { PlusIcon } from 'lucide-react';
+import { ChevronRightIcon, PlusIcon, RotateCcwIcon } from 'lucide-react';
 import { Suspense, use, useRef, useState, useTransition, type RefObject } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '@/components/ui/item';
 import { Spinner } from '@/components/ui/spinner';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import type { Persona, StateResponse } from '../src/shared/api.ts';
-import { describeError, fetchState, newChat } from './api.ts';
+import { describeError, fetchState, newChat, resetDemo } from './api.ts';
 import { Chat } from './Chat.tsx';
 
-const PERSONA_OPTIONS = [
-  { id: 'founder', label: 'Founder' },
-  { id: 'engineer', label: 'Engineer' },
-] as const satisfies readonly { id: Persona; label: string }[];
+const IDENTITIES = [
+  {
+    id: 'founder',
+    label: 'Founder',
+    about: 'Wants to know which bugs are hurting paying customers. Reads Sentry and billing.',
+  },
+  {
+    id: 'engineer',
+    label: 'Engineer',
+    about: 'Wants to know which errors come from code in their open pull requests. Reads Sentry and GitHub.',
+  },
+] as const satisfies readonly { id: Persona; label: string; about: string }[];
 
 const PERSONA_KEY = 'personal-mcpizza:persona';
 
-const toPersona = (value: unknown): Persona | undefined => PERSONA_OPTIONS.find((option) => option.id === value)?.id;
+const toPersona = (value: unknown): Persona | undefined => IDENTITIES.find((identity) => identity.id === value)?.id;
 
-function readStoredPersona(): Persona {
+/** Null until the visitor has picked who to sign in as. */
+function readStoredPersona(): Persona | null {
   try {
-    return toPersona(localStorage.getItem(PERSONA_KEY)) ?? 'founder';
+    return toPersona(localStorage.getItem(PERSONA_KEY)) ?? null;
   } catch {
-    return 'founder';
+    return null;
   }
 }
 
-function storePersona(persona: Persona): void {
+function storePersona(persona: Persona | null): void {
   try {
-    localStorage.setItem(PERSONA_KEY, persona);
+    if (persona) localStorage.setItem(PERSONA_KEY, persona);
+    else localStorage.removeItem(PERSONA_KEY);
   } catch {
     // Storage is unavailable (private mode, blocked site data); the choice lasts for this visit.
   }
@@ -56,50 +77,137 @@ function startLoad(persona: Persona, mode: 'resume' | 'new-chat'): Load {
   };
 }
 
+/** The first thing a visitor sees: what this is, and a choice of who to be. */
+function IdentityPicker({ open, onPick }: { open: boolean; onPick: (persona: Persona) => void }) {
+  return (
+    <Dialog open={open} disablePointerDismissal>
+      <DialogContent showCloseButton={false} className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Personal MCPizza</DialogTitle>
+          <DialogDescription>
+            An MCP server that starts with one tool and learns new ones from the questions you repeat. Pick who to sign
+            in as. Each identity earns its own private tools.
+          </DialogDescription>
+        </DialogHeader>
+        <ItemGroup className="gap-2">
+          {IDENTITIES.map((identity) => (
+            <Item
+              key={identity.id}
+              variant="outline"
+              className="cursor-pointer text-left hover:bg-muted"
+              render={<button type="button" onClick={() => onPick(identity.id)} />}
+            >
+              <ItemContent>
+                <ItemTitle>{identity.label}</ItemTitle>
+                <ItemDescription className="line-clamp-none">{identity.about}</ItemDescription>
+              </ItemContent>
+              <ItemActions>
+                <ChevronRightIcon className="size-4 text-muted-foreground" />
+              </ItemActions>
+            </Item>
+          ))}
+        </ItemGroup>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function StartOver({ onReset }: { onReset: () => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const confirm = async () => {
+    setPending(true);
+    setError(null);
+    try {
+      await onReset();
+      setOpen(false);
+    } catch (failure) {
+      setError(describeError(failure));
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <>
+      <Button variant="ghost" size="sm" aria-label="Start over" onClick={() => setOpen(true)}>
+        <RotateCcwIcon data-icon="inline-start" />
+        <span className="max-md:hidden">Start over</span>
+      </Button>
+      <AlertDialog open={open} onOpenChange={setOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Start the demo over?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Both identities forget the tools they learned and their chats are cleared. You will pick an identity
+              again.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {error && <p className="text-sm text-destructive">{error}</p>}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
+            <Button variant="destructive" disabled={pending} onClick={confirm}>
+              {pending && <Spinner data-icon="inline-start" />}
+              Start over
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  );
+}
+
 function Header({
   persona,
   pending,
   onPersona,
   onNewChat,
+  onReset,
 }: {
-  persona: Persona;
+  persona: Persona | null;
   pending: boolean;
   onPersona: (persona: Persona) => void;
   onNewChat: () => void;
+  onReset: () => Promise<void>;
 }) {
   return (
     <header className="flex h-12 shrink-0 items-center gap-3 border-b px-4">
       <h1 className="text-sm font-semibold whitespace-nowrap">Personal MCPizza</h1>
       {pending && <Spinner className="text-muted-foreground" />}
-      <div className="ml-auto flex items-center gap-2">
-        <span className="text-sm text-muted-foreground max-sm:hidden">Signed in as</span>
-        <ToggleGroup
-          aria-label="Signed in as"
-          variant="outline"
-          size="sm"
-          spacing={0}
-          value={[persona]}
-          onValueChange={(value) => {
-            // Clicking the active identity would clear the group; keep one selected.
-            const next = toPersona(value[0]);
-            if (next) onPersona(next);
-          }}
-        >
-          {PERSONA_OPTIONS.map((option) => (
-            <ToggleGroupItem
-              key={option.id}
-              value={option.id}
-              className="aria-pressed:bg-primary aria-pressed:text-primary-foreground aria-pressed:hover:bg-primary/90"
-            >
-              {option.label}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
-        <Button variant="outline" size="sm" aria-label="New chat" onClick={onNewChat}>
-          <PlusIcon data-icon="inline-start" />
-          <span className="max-sm:hidden">New chat</span>
-        </Button>
-      </div>
+      {persona && (
+        <div className="ml-auto flex items-center gap-2">
+          <span className="text-sm text-muted-foreground max-md:hidden">Signed in as</span>
+          <ToggleGroup
+            aria-label="Signed in as"
+            variant="outline"
+            size="sm"
+            spacing={0}
+            value={[persona]}
+            onValueChange={(value) => {
+              // Clicking the active identity would clear the group; keep one selected.
+              const next = toPersona(value[0]);
+              if (next) onPersona(next);
+            }}
+          >
+            {IDENTITIES.map((identity) => (
+              <ToggleGroupItem
+                key={identity.id}
+                value={identity.id}
+                className="aria-pressed:bg-primary aria-pressed:text-primary-foreground aria-pressed:hover:bg-primary/90"
+              >
+                {identity.label}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+          <Button variant="outline" size="sm" aria-label="New chat" onClick={onNewChat}>
+            <PlusIcon data-icon="inline-start" />
+            <span className="max-sm:hidden">New chat</span>
+          </Button>
+          <StartOver onReset={onReset} />
+        </div>
+      )}
     </header>
   );
 }
@@ -133,15 +241,28 @@ function Session({
   pending,
   streamRef,
   onRetry,
+  onNewChat,
+  onPersona,
 }: {
   load: Load;
   pending: boolean;
   streamRef: RefObject<AbortController | null>;
   onRetry: () => void;
+  onNewChat: () => void;
+  onPersona: (persona: Persona) => void;
 }) {
   const result = use(load.promise);
   if (!result.ok) return <LoadFailed error={result.error} retrying={pending} onRetry={onRetry} />;
-  return <Chat persona={load.persona} initial={result.state} stale={pending} streamRef={streamRef} />;
+  return (
+    <Chat
+      persona={load.persona}
+      initial={result.state}
+      stale={pending}
+      streamRef={streamRef}
+      onNewChat={onNewChat}
+      onPersona={onPersona}
+    />
+  );
 }
 
 let firstLoad: Load | undefined;
@@ -150,7 +271,8 @@ let firstLoad: Load | undefined;
  * The first request also establishes the session cookie, so it must be sent exactly once
  * even when StrictMode runs state initializers twice.
  */
-function initialLoad(persona: Persona): Load {
+function initialLoad(persona: Persona | null): Load | null {
+  if (!persona) return null;
   firstLoad ??= startLoad(persona, 'resume');
   return firstLoad;
 }
@@ -161,10 +283,14 @@ export function App() {
   const [pending, startTransition] = useTransition();
   const streamRef = useRef<AbortController | null>(null);
 
-  // Inside a transition the current session stays on screen until the next one has loaded.
-  const open = (next: Persona, mode: 'resume' | 'new-chat') => {
+  const stopStream = () => {
     streamRef.current?.abort();
     streamRef.current = null;
+  };
+
+  // Inside a transition the current session stays on screen until the next one has loaded.
+  const open = (next: Persona, mode: 'resume' | 'new-chat') => {
+    stopStream();
     startTransition(() => setLoad(startLoad(next, mode)));
   };
 
@@ -175,12 +301,39 @@ export function App() {
     open(next, 'resume');
   };
 
+  const reset = async () => {
+    stopStream();
+    await resetDemo();
+    storePersona(null);
+    setPersona(null);
+    setLoad(null);
+  };
+
   return (
     <div className="flex h-dvh flex-col">
-      <Header persona={persona} pending={pending} onPersona={choosePersona} onNewChat={() => open(persona, 'new-chat')} />
-      <Suspense fallback={<Connecting />}>
-        <Session key={load.id} load={load} pending={pending} streamRef={streamRef} onRetry={() => open(load.persona, 'resume')} />
-      </Suspense>
+      <Header
+        persona={persona}
+        pending={pending}
+        onPersona={choosePersona}
+        onNewChat={() => persona && open(persona, 'new-chat')}
+        onReset={reset}
+      />
+      {load ? (
+        <Suspense fallback={<Connecting />}>
+          <Session
+            key={load.id}
+            load={load}
+            pending={pending}
+            streamRef={streamRef}
+            onRetry={() => open(load.persona, 'resume')}
+            onNewChat={() => open(load.persona, 'new-chat')}
+            onPersona={choosePersona}
+          />
+        </Suspense>
+      ) : (
+        <div className="flex-1" />
+      )}
+      <IdentityPicker open={persona === null} onPick={choosePersona} />
     </div>
   );
 }

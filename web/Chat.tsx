@@ -1,9 +1,15 @@
-import { ArrowUpIcon } from 'lucide-react';
+import { ArrowUpIcon, CheckIcon, ChevronDownIcon, PlusIcon } from 'lucide-react';
 import { memo, useEffect, useMemo, useReducer, useRef, useState, type RefObject } from 'react';
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
 import { Button } from '@/components/ui/button';
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '@/components/ui/input-group';
+import { Item, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle } from '@/components/ui/item';
 import { Message, MessageContent } from '@/components/ui/message';
 import {
   MessageScroller,
@@ -15,9 +21,11 @@ import {
 } from '@/components/ui/message-scroller';
 import { Spinner } from '@/components/ui/spinner';
 import { Trace, TraceLine, TraceTitle } from '@/components/ui/trace';
+import { cn } from '@/lib/utils';
 import type { Persona, StateResponse } from '../src/shared/api.ts';
 import { describeError, fetchState, streamChat } from './api.ts';
 import { RichText } from './format.tsx';
+import { allPrompts, guideState, stepsFor, type GuideAction } from './guide.ts';
 import { initSession, reduceSession, type Entry } from './session.ts';
 import { ToolCall } from './ToolCall.tsx';
 import { ToolsPanel } from './ToolsPanel.tsx';
@@ -67,53 +75,121 @@ const EntryView = memo(function EntryView({ entry, live }: { entry: Entry; live:
   }
 });
 
-function Welcome({ examples, disabled, onPick }: { examples: string[]; disabled: boolean; onPick: (text: string) => void }) {
+/** The one thing to do next: send the suggested prompt, clear the chat, or change identity. */
+function StepAction({
+  action,
+  variant,
+  disabled,
+  onAction,
+}: {
+  action: GuideAction;
+  variant: 'default' | 'outline';
+  disabled: boolean;
+  onAction: (action: GuideAction) => void;
+}) {
   return (
-    <Empty className="flex-1">
-      <EmptyHeader className="max-w-md">
-        <EmptyTitle>This server starts with one tool</EmptyTitle>
-        <EmptyDescription>
-          Ask the same kind of question twice and it publishes a tool for that workflow. The tool appears in Your tools,
-          and your next chat can call it directly.
-        </EmptyDescription>
-      </EmptyHeader>
-      <EmptyContent className="max-w-md text-wrap">
-        {examples.map((example) => (
-          <Button
-            key={example}
-            variant="outline"
-            className="h-auto w-full justify-start py-2 text-left font-normal whitespace-normal"
-            disabled={disabled}
-            onClick={() => onPick(example)}
-          >
-            {example}
-          </Button>
-        ))}
-      </EmptyContent>
-    </Empty>
+    <Button
+      variant={variant}
+      size="sm"
+      className="h-auto min-h-7 w-fit max-w-full justify-start py-1 text-left whitespace-normal"
+      disabled={disabled}
+      onClick={() => onAction(action)}
+    >
+      {action.kind === 'new-chat' && <PlusIcon data-icon="inline-start" />}
+      {action.kind === 'prompt' ? action.text : action.kind === 'new-chat' ? 'New chat' : `Sign in as the ${action.to}`}
+    </Button>
   );
 }
 
-function Suggestions({ examples, disabled, onPick }: { examples: string[]; disabled: boolean; onPick: (text: string) => void }) {
+/** What an empty chat shows: the whole walkthrough, with the current step ready to run. */
+function Walkthrough({
+  persona,
+  step,
+  action,
+  disabled,
+  onAction,
+}: {
+  persona: Persona;
+  step: number;
+  action: GuideAction;
+  disabled: boolean;
+  onAction: (action: GuideAction) => void;
+}) {
   return (
-    <div className="scrollbar-none flex scroll-fade-x gap-2 overflow-x-auto overscroll-x-contain">
-      {examples.map((example) => (
-        <Button
-          key={example}
-          variant="outline"
-          size="sm"
-          className="shrink-0"
-          disabled={disabled}
-          onClick={() => onPick(example)}
-        >
-          {example}
-        </Button>
-      ))}
+    <div className="mx-auto flex w-full max-w-xl flex-1 flex-col justify-center gap-5 overflow-y-auto px-4 py-6">
+      <div className="flex flex-col gap-1">
+        <h2 className="text-lg font-semibold">How this demo works</h2>
+        <p className="text-sm text-muted-foreground">
+          You are signed in as the {persona}. Follow the steps, or ask your own question about production errors.
+        </p>
+      </div>
+      <ItemGroup className="gap-1">
+        {stepsFor(persona).map((item, index) => (
+          <Item
+            key={item.title}
+            role="listitem"
+            size="sm"
+            variant={index === step ? 'muted' : 'default'}
+            className={cn('items-start', index > step && 'opacity-50')}
+            aria-current={index === step ? 'step' : undefined}
+          >
+            <ItemMedia className="w-5 text-muted-foreground tabular-nums">
+              {index < step ? <CheckIcon className="size-4" aria-label="Done" /> : index + 1}
+            </ItemMedia>
+            <ItemContent>
+              <ItemTitle>{item.title}</ItemTitle>
+              <ItemDescription className="line-clamp-none">{item.detail}</ItemDescription>
+              {index === step && (
+                <div className="mt-1.5">
+                  <StepAction action={action} variant="default" disabled={disabled} onAction={onAction} />
+                </div>
+              )}
+            </ItemContent>
+          </Item>
+        ))}
+      </ItemGroup>
     </div>
   );
 }
 
-function Composer({ busy, onSend }: { busy: boolean; onSend: (text: string) => boolean }) {
+/** Above the composer once a chat is under way: the current step and its action. */
+function NextStep({
+  persona,
+  step,
+  action,
+  disabled,
+  onAction,
+}: {
+  persona: Persona;
+  step: number;
+  action: GuideAction;
+  disabled: boolean;
+  onAction: (action: GuideAction) => void;
+}) {
+  const steps = stepsFor(persona);
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+      <p className="text-sm text-muted-foreground">
+        <span className="tabular-nums">
+          Step {step + 1} of {steps.length}:
+        </span>{' '}
+        {steps[step]?.title}
+      </p>
+      <StepAction action={action} variant="outline" disabled={disabled} onAction={onAction} />
+    </div>
+  );
+}
+
+function Composer({
+  busy,
+  prompts,
+  onSend,
+}: {
+  busy: boolean;
+  /** Every prompt on offer for this identity, for people who want to skip around. */
+  prompts: string[];
+  onSend: (text: string) => boolean;
+}) {
   const [draft, setDraft] = useState('');
   const formRef = useRef<HTMLFormElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -148,6 +224,19 @@ function Composer({ busy, onSend }: { busy: boolean; onSend: (text: string) => b
           }}
         />
         <InputGroupAddon align="block-end">
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<InputGroupButton variant="ghost" size="sm" />}>
+              Example prompts
+              <ChevronDownIcon />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" side="top" className="w-auto max-w-[min(34rem,calc(100vw-2rem))]">
+              {prompts.map((prompt) => (
+                <DropdownMenuItem key={prompt} disabled={busy} onClick={() => onSend(prompt)}>
+                  {prompt}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
           <InputGroupButton
             type="submit"
             variant="default"
@@ -169,6 +258,8 @@ export function Chat({
   initial,
   stale,
   streamRef,
+  onNewChat,
+  onPersona,
 }: {
   persona: Persona;
   initial: StateResponse;
@@ -176,6 +267,8 @@ export function Chat({
   stale: boolean;
   /** The in-flight chat request, owned by the app so it can cancel before a reload. */
   streamRef: RefObject<AbortController | null>;
+  onNewChat: () => void;
+  onPersona: (persona: Persona) => void;
 }) {
   const [state, dispatch] = useReducer(reduceSession, initial, initSession);
   const { entries, streaming, tools, highlight } = state;
@@ -251,6 +344,12 @@ export function Chat({
   };
 
   const busy = streaming || stale;
+  const guide = guideState({ persona, guide: initial.guide, runs: initial.runs, tools, entries });
+  const act = (action: GuideAction) => {
+    if (action.kind === 'prompt') send(action.text);
+    else if (action.kind === 'new-chat') onNewChat();
+    else onPersona(action.to);
+  };
   // A running tool call already shows progress on its own line.
   const thinking = streaming && running.size === 0;
 
@@ -259,7 +358,7 @@ export function Chat({
       <ToolsPanel persona={persona} tools={tools} highlight={highlight} running={running} mcp={initial.mcp} />
       <section aria-label="Conversation" className="flex min-h-0 min-w-0 flex-1 flex-col">
         {entries.length === 0 ? (
-          <Welcome examples={initial.examples} disabled={busy} onPick={send} />
+          <Walkthrough persona={persona} step={guide.step} action={guide.action} disabled={busy} onAction={act} />
         ) : (
           <MessageScrollerProvider autoScroll>
             <MessageScroller>
@@ -286,8 +385,10 @@ export function Chat({
           </MessageScrollerProvider>
         )}
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-4 pb-4">
-          {entries.length > 0 && <Suggestions examples={initial.examples} disabled={busy} onPick={send} />}
-          <Composer busy={busy} onSend={send} />
+          {entries.length > 0 && (
+            <NextStep persona={persona} step={guide.step} action={guide.action} disabled={busy} onAction={act} />
+          )}
+          <Composer busy={busy} prompts={allPrompts(initial.guide)} onSend={send} />
         </div>
       </section>
     </div>

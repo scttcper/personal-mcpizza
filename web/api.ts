@@ -53,6 +53,16 @@ export function newChat(persona: Persona): Promise<StateResponse> {
   });
 }
 
+/** Start over: both identities forget their tools, runs and chats. */
+export async function resetDemo(): Promise<void> {
+  const response = await fetch('/api/reset', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { accept: 'application/json' },
+  });
+  if (!response.ok) throw await toApiError(response);
+}
+
 const EVENT_TYPES = new Set(['item', 'tools', 'error', 'done']);
 
 function parseEvent(block: string): ChatEvent | undefined {

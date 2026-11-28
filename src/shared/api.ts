@@ -31,12 +31,25 @@ export type TranscriptItem =
       ms?: number;
     };
 
+/** The prompts the walkthrough offers one identity. */
+export interface DemoGuide {
+  /** The first run of a workflow. */
+  first: string;
+  /** The same workflow over a different window: the run that gets it published. */
+  repeat: string;
+  /** A third window, for calling the learned tool from a new chat. */
+  reuse: string;
+  /** Other things worth asking once the walkthrough is done. */
+  more: string[];
+}
+
 export interface StateResponse {
   persona: Persona;
   tools: ToolInfo[];
   transcript: TranscriptItem[];
-  /** Clickable starter prompts for this persona. */
-  examples: string[];
+  guide: DemoGuide;
+  /** How many investigations this identity has on record, across all of its chats. */
+  runs: number;
   /** Connection details for pointing an external MCP client at this identity. */
   mcp: { url: string; token: string };
 }

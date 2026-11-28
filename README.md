@@ -14,14 +14,18 @@ reads everything through Sprites connectors.
 
 ## Try it
 
-1. Open the demo. **Your tools (1)** lists only `investigate`.
-2. Ask: *Which bugs affected paid accounts in the last 24 hours?*
-3. Ask: *Which bugs affected paid accounts in the last 7 days?* A second tool appears in the
-   panel, with `hours` as its input because that is what changed between your two questions.
-4. Click **New chat** and ask about a different window. The model calls your new tool directly.
-5. Switch to **Engineer**. That identity has its own catalog and cannot see the founder's tools.
+1. Open the demo and pick who to sign in as: the **Founder** or the **Engineer**. Each has its
+   own private tools. **Your tools (1)** lists only `investigate`.
+2. Ask the first suggested question, for example *Which bugs affected paid accounts in the last
+   24 hours?*
+3. Ask it again for a different window. A second tool appears in the panel, with `hours` as
+   its input because that is what changed between your two questions.
+4. Start a **New chat** and ask about a third window. The model calls your new tool directly.
+5. Sign in as the other identity. Their catalog is separate and they cannot see or call yours.
 
-Every browser gets its own workspace, so your catalog is yours.
+The page walks you through these steps and tracks them from real state: the runs on record,
+the live tool list and the calls in the chat. **Start over** wipes both identities so you can
+run it again. Every browser gets its own workspace, so your catalog is yours.
 
 ## How it learns
 

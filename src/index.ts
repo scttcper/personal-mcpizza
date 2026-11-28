@@ -2,15 +2,16 @@ import { Hono, type Context } from 'hono';
 import { serveStatic } from 'hono/bun';
 import { getCookie, setCookie } from 'hono/cookie';
 import { streamSSE } from 'hono/streaming';
-import { EXAMPLES, clearConversation, isBusy, loadConversation, runChat } from './chat/handler.ts';
+import { GUIDES, clearConversation, isBusy, loadConversation, runChat } from './chat/handler.ts';
 import { listTools } from './chat/session.ts';
 import { connectorStatus } from './connectors/gateway.ts';
 import { prepareDatabase } from './db/index.ts';
 import { env } from './env.ts';
 import { isPersona, isWorkspaceId, newWorkspaceId, userFor, type User } from './identity.ts';
+import { countRuns, forgetUser } from './learner/learner.ts';
 import { handleMcp, liveSessionCount } from './mcp/server.ts';
 import { topUpTraffic } from './seed/traffic.ts';
-import type { ChatEvent, StateResponse } from './shared/api.ts';
+import { PERSONAS, type ChatEvent, type StateResponse } from './shared/api.ts';
 
 prepareDatabase();
 
@@ -60,7 +61,8 @@ async function stateFor(c: Context<Env>, user: User): Promise<StateResponse> {
     persona: user.persona,
     tools: await listTools(user),
     transcript: loadConversation(user.id).transcript,
-    examples: EXAMPLES[user.persona],
+    guide: GUIDES[user.persona],
+    runs: countRuns(user.id),
     mcp: { url: `${publicOrigin(c)}/mcp`, token: user.token },
   };
 }
@@ -79,6 +81,17 @@ app.post('/api/new-chat', async (c) => {
   if (isBusy(user.id)) return c.json({ error: 'A response is still streaming for this chat.' }, 409);
   clearConversation(user.id);
   return c.json(await stateFor(c, user));
+});
+
+// Start over: both identities in this browser's workspace forget everything.
+app.post('/api/reset', (c) => {
+  const pair = PERSONAS.map((persona) => userFor(c.get('workspace'), persona));
+  if (pair.some((user) => isBusy(user.id))) return c.json({ error: 'A response is still streaming.' }, 409);
+  for (const user of pair) {
+    forgetUser(user.id);
+    clearConversation(user.id);
+  }
+  return c.json({ ok: true });
 });
 
 /** Daily message budgets, so a public demo cannot run up an unbounded model bill. */

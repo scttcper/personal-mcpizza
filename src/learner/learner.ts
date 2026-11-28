@@ -1,4 +1,4 @@
-import { and, asc, desc, eq } from 'drizzle-orm';
+import { and, asc, count, desc, eq } from 'drizzle-orm';
 import { liveSources } from '../connectors/index.ts';
 import { githubVia } from '../connectors/github.ts';
 import { sentryVia } from '../connectors/sentry.ts';
@@ -38,13 +38,25 @@ export interface WorkflowResult {
   tip?: string;
 }
 
-type PublishListener = (ownerId: string, tool: LearnedTool) => void;
-const publishListeners = new Set<PublishListener>();
+type CatalogListener = (ownerId: string) => void;
+const catalogListeners = new Set<CatalogListener>();
 
 /** Subscribe to catalog changes. The MCP layer uses this to notify live sessions. */
-export function onToolPublished(listener: PublishListener): () => void {
-  publishListeners.add(listener);
-  return () => publishListeners.delete(listener);
+export function onCatalogChanged(listener: CatalogListener): () => void {
+  catalogListeners.add(listener);
+  return () => catalogListeners.delete(listener);
+}
+
+/** Investigations on record for a user. */
+export function countRuns(userId: string): number {
+  return db.select({ n: count() }).from(runs).where(eq(runs.userId, userId)).get()?.n ?? 0;
+}
+
+/** Deletes everything a user has learned. Their identity and bearer token stay valid. */
+export function forgetUser(userId: string): void {
+  db.delete(tools).where(eq(tools.ownerId, userId)).run();
+  db.delete(runs).where(eq(runs.userId, userId)).run();
+  for (const listener of catalogListeners) listener(userId);
 }
 
 export function listLearnedTools(ownerId: string): LearnedTool[] {
@@ -159,7 +171,7 @@ export function publishTool(tool: Omit<typeof tools.$inferInsert, 'id'>): Learne
     .returning()
     .get();
   if (!inserted) return undefined;
-  for (const listener of publishListeners) listener(inserted.ownerId, inserted);
+  for (const listener of catalogListeners) listener(inserted.ownerId);
   return inserted;
 }
 

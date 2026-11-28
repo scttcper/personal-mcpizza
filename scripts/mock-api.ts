@@ -13,6 +13,7 @@
 import type {
   ChatEvent,
   ChatRequest,
+  DemoGuide,
   Persona,
   StateResponse,
   ToolInfo,
@@ -57,22 +58,23 @@ function learnedTool(name: string, description: string): ToolInfo {
 interface Workspace {
   tools: ToolInfo[];
   transcript: TranscriptItem[];
-  examples: string[];
+  guide: DemoGuide;
   /** Tools this persona has not learned yet, in the order they will appear. */
   learnable: ToolInfo[];
   turns: number;
 }
 
-const workspaces: Record<Persona, Workspace> = {
+const freshWorkspaces = (): Record<Persona, Workspace> => ({
   founder: {
     tools: [INVESTIGATE],
     transcript: [],
     turns: 0,
-    examples: [
-      'Which bugs affected paid accounts in the last 24 hours?',
-      'Which bugs affected paid accounts in the last 7 days?',
-      'How many export errors did we have in the last 48 hours compared with the previous 48?',
-    ],
+    guide: {
+      first: 'Which bugs affected paid accounts in the last 24 hours?',
+      repeat: 'Which bugs affected paid accounts in the last 7 days?',
+      reuse: 'Anything hitting paid accounts in the last 48 hours?',
+      more: ['How many export errors did we have in the last 48 hours compared with the previous 48?'],
+    },
     learnable: [
       learnedTool(
         'paid_customer_impact',
@@ -88,10 +90,12 @@ const workspaces: Record<Persona, Workspace> = {
     tools: [INVESTIGATE],
     transcript: [],
     turns: 0,
-    examples: [
-      'Which Sentry issues touch files I changed in my open PRs?',
-      'Do any errors from the last 24 hours hit code in my open pull requests?',
-    ],
+    guide: {
+      first: 'Do any Sentry issues from the last 24 hours crash in files changed by my open PRs?',
+      repeat: 'Do any Sentry issues from the last 7 days crash in files changed by my open PRs?',
+      reuse: 'Any Sentry issues in the last 48 hours from files my open PRs touch?',
+      more: ['Which bugs affected paid accounts in the last 24 hours?'],
+    },
     learnable: [
       learnedTool(
         'issues_in_my_prs',
@@ -99,7 +103,9 @@ const workspaces: Record<Persona, Workspace> = {
       ),
     ],
   },
-};
+});
+
+let workspaces = freshWorkspaces();
 
 const evidence: Record<Persona, Record<string, unknown>> = {
   founder: {
@@ -165,7 +171,8 @@ function stateOf(persona: Persona, request: Request): StateResponse {
     persona,
     tools: workspace.tools,
     transcript: workspace.transcript,
-    examples: workspace.examples,
+    guide: workspace.guide,
+    runs: workspace.turns,
     mcp: { url: `${new URL(request.url).origin}/mcp`, token: `mock-${persona}-token` },
   };
 }
@@ -306,6 +313,12 @@ const server = Bun.serve({
         if (parsed instanceof Response) return parsed;
         workspaces[parsed.persona].transcript = [];
         return Response.json(stateOf(parsed.persona, request));
+      },
+    },
+    '/api/reset': {
+      POST: () => {
+        workspaces = freshWorkspaces();
+        return Response.json({ ok: true });
       },
     },
     '/api/chat': {

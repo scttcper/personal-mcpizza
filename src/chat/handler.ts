@@ -3,7 +3,7 @@ import { db, schema } from '../db/index.ts';
 import { env } from '../env.ts';
 import type { User } from '../identity.ts';
 import { complete, type ChatMessage, type ToolDefinition } from '../llm.ts';
-import type { ChatEvent, Persona, ToolInfo, TranscriptItem } from '../shared/api.ts';
+import type { ChatEvent, DemoGuide, Persona, ToolInfo, TranscriptItem } from '../shared/api.ts';
 import { listTools, mcpSession } from './session.ts';
 
 const { conversations } = schema;
@@ -18,18 +18,23 @@ const PERSONA_CONTEXT: Record<Persona, string> = {
   engineer: `an engineer on the team (GitHub login ${env.github.login}), who cares about errors in the code they are changing`,
 };
 
-export const EXAMPLES: Record<Persona, string[]> = {
-  founder: [
-    'Which bugs affected paid accounts in the last 24 hours?',
-    'Which bugs affected paid accounts in the last 7 days?',
-    'How many export errors did we have in the last 24 hours compared with the previous 24?',
-    'How many export errors did we have in the last 48 hours compared with the previous 48?',
-  ],
-  engineer: [
-    'Do any Sentry issues from the last 24 hours crash in files changed by my open PRs?',
-    'Do any Sentry issues from the last 7 days crash in files changed by my open PRs?',
-    'Which bugs affected paid accounts in the last 24 hours?',
-  ],
+/** Prompts for the walkthrough: one workflow asked over three windows, then extras. */
+export const GUIDES: Record<Persona, DemoGuide> = {
+  founder: {
+    first: 'Which bugs affected paid accounts in the last 24 hours?',
+    repeat: 'Which bugs affected paid accounts in the last 7 days?',
+    reuse: 'Anything hitting paid accounts in the last 48 hours?',
+    more: [
+      'How many export errors did we have in the last 24 hours compared with the previous 24?',
+      'How many export errors did we have in the last 48 hours compared with the previous 48?',
+    ],
+  },
+  engineer: {
+    first: 'Do any Sentry issues from the last 24 hours crash in files changed by my open PRs?',
+    repeat: 'Do any Sentry issues from the last 7 days crash in files changed by my open PRs?',
+    reuse: 'Any Sentry issues in the last 48 hours from files my open PRs touch?',
+    more: ['Which bugs affected paid accounts in the last 24 hours?'],
+  },
 };
 
 const systemPrompt = (persona: Persona): string => `You are the assistant inside Personal MCPizza, a terminal chat for ${PERSONA_CONTEXT[persona]}. The current time is ${new Date().toISOString()}.

@@ -9,7 +9,7 @@ import {
   UnknownToolError,
   investigate,
   listLearnedTools,
-  onToolPublished,
+  onCatalogChanged,
   runLearnedTool,
 } from '../learner/learner.ts';
 import { CannotPlanError } from '../learner/planner.ts';
@@ -114,8 +114,8 @@ async function openSession(userId: string): Promise<Session> {
   return session;
 }
 
-// After a tool is committed, tell every live session that belongs to its owner.
-onToolPublished((ownerId) => {
+// After a catalog changes, tell every live session that belongs to its owner.
+onCatalogChanged((ownerId) => {
   for (const session of sessions.values()) {
     if (session.userId !== ownerId) continue;
     session.server.sendToolListChanged().catch((error) => console.warn('[mcp] list_changed failed', error));
