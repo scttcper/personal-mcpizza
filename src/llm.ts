@@ -115,7 +115,8 @@ export async function complete(options: {
 /**
  * Calls the model expecting a tool call and returns that tool's parsed arguments.
  * Current Claude models reject a forced `tool_choice`, so the prompt has to ask for the
- * call and a text answer gets one reminder.
+ * call and a text answer gets one reminder. Now and then the arguments come back as
+ * broken JSON; that gets one fresh attempt.
  */
 export async function completeWithTool<T>(options: {
   model: string;
@@ -123,25 +124,34 @@ export async function completeWithTool<T>(options: {
   tools: ToolDefinition[];
   maxTokens?: number;
 }): Promise<{ name: string; args: T; message: AssistantMessage }> {
-  let message = await complete({ ...options, toolChoice: 'auto' });
-  if (!message.tool_calls?.length) {
-    message = await complete({
-      ...options,
-      toolChoice: 'auto',
-      messages: [
-        ...options.messages,
-        { role: 'assistant', content: message.content ?? '' },
-        { role: 'user', content: 'Do not answer in text. Call one of the tools now.' },
-      ],
-    });
+  let problem = new Error('Model did not call a tool');
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let message = await complete({ ...options, toolChoice: 'auto' });
+    if (!message.tool_calls?.length) {
+      message = await complete({
+        ...options,
+        toolChoice: 'auto',
+        messages: [
+          ...options.messages,
+          { role: 'assistant', content: message.content ?? '' },
+          { role: 'user', content: 'Do not answer in text. Call one of the tools now.' },
+        ],
+      });
+    }
+    const call = message.tool_calls?.[0];
+    if (!call) {
+      problem = new Error(`Model answered in text instead of calling a tool: ${message.content?.slice(0, 200)}`);
+      continue;
+    }
+    // Some providers hand the arguments back already parsed.
+    const raw: unknown = call.function.arguments;
+    try {
+      const args = (typeof raw === 'string' ? JSON.parse(raw || '{}') : raw) as T;
+      return { name: call.function.name, args, message };
+    } catch {
+      console.warn(`[llm] ${call.function.name} arguments were not valid JSON: ${String(raw).slice(0, 300)}`);
+      problem = new Error(`Model returned invalid JSON arguments for ${call.function.name}`);
+    }
   }
-  const call = message.tool_calls?.[0];
-  if (!call) throw new Error(`Model answered in text instead of calling a tool: ${message.content?.slice(0, 200)}`);
-  let args: T;
-  try {
-    args = JSON.parse(call.function.arguments || '{}') as T;
-  } catch {
-    throw new Error(`Model returned invalid JSON arguments for ${call.function.name}`);
-  }
-  return { name: call.function.name, args, message };
+  throw problem;
 }

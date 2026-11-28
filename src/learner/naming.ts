@@ -24,11 +24,26 @@ const sanitize = (name: string): string =>
     .replace(/^(\d)/, 't_$1')
     .slice(0, 48);
 
-/** Used when the naming model is unavailable. Dull but always valid. */
+const NOUNS: Partial<Record<Plan['steps'][number]['op'], string>> = {
+  sentry_events: 'errors',
+  sentry_count: 'error_count',
+  sentry_issue_frames: 'crash_files',
+  billing_accounts: 'accounts',
+  github_pr_files: 'pr_files',
+};
+
+/**
+ * Used when the naming model fails. Built from what the workflow reads and how it ends,
+ * e.g. errors_accounts_by_issue or error_count_trend: plain, but it says what it is.
+ */
 function fallback(definition: Plan): ToolNaming {
-  const result = definition.steps.find((step) => step.id === definition.result);
+  const reads = [...new Set(definition.steps.flatMap((step) => NOUNS[step.op] ?? []))];
+  const last = definition.steps.find((step) => step.id === definition.result);
+  const ending =
+    last?.op === 'group' ? `by_${last.by[0]}` : last?.op === 'compare' ? 'trend' : last?.op === 'join' ? 'matches' : '';
+  const name = sanitize([...reads, ending].filter(Boolean).join('_'));
   return {
-    name: sanitize(`${result?.id ?? 'workflow'}_${signatureOf(definition).slice(0, 4)}`),
+    name: name.length >= 3 ? name : `workflow_${signatureOf(definition).slice(0, 4)}`,
     description: `Runs a saved ${definition.steps.map((step) => step.op).join(' → ')} workflow against live data.`,
     paramDescriptions: { hours: 'How many hours back to look' },
   };
