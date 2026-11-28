@@ -30,7 +30,7 @@ interface CompletionResponse {
 
 /** Candidate chat-completions paths, by where the endpoint's base URL might stop. */
 const PATHS: Record<string, string[]> = {
-  openrouter: ['/chat/completions', '/api/v1/chat/completions', '/v1/chat/completions'],
+  openrouter: ['/v1/chat/completions', '/chat/completions', '/api/v1/chat/completions'],
   custom_api: ['/chat/completions', '/api/v1/chat/completions', '/v1/chat/completions'],
   anthropic: ['/v1/chat/completions', '/chat/completions'],
   openai: ['/v1/chat/completions', '/chat/completions'],
