@@ -113,3 +113,44 @@ export function learnedTool(result: unknown): LearnedTool | undefined {
     inputs: inputNames(raw.inputs),
   };
 }
+
+export interface RanStep {
+  id: string;
+  op: string;
+  rows: number;
+  ms: number;
+  /** Where a read went. Absent for joins and other in-memory steps. */
+  via?: string;
+}
+
+export interface RunReport {
+  planning?: { model: string; ms: number; via?: string };
+  steps: RanStep[];
+}
+
+/** Reads the step trace out of a tool result, if it has one. */
+export function runReport(result: unknown): RunReport | undefined {
+  if (!isRecord(result) || !Array.isArray(result.steps)) return undefined;
+  const steps = result.steps.flatMap((step): RanStep[] => {
+    if (!isRecord(step) || typeof step.id !== 'string' || typeof step.op !== 'string') return [];
+    return [
+      {
+        id: step.id,
+        op: step.op,
+        rows: typeof step.rows === 'number' ? step.rows : 0,
+        ms: typeof step.ms === 'number' ? step.ms : 0,
+        via: typeof step.via === 'string' ? step.via : undefined,
+      },
+    ];
+  });
+  if (steps.length === 0) return undefined;
+  const planning =
+    isRecord(result.planning) && typeof result.planning.model === 'string' && typeof result.planning.ms === 'number'
+      ? {
+          model: result.planning.model,
+          ms: result.planning.ms,
+          via: typeof result.planning.via === 'string' ? result.planning.via : undefined,
+        }
+      : undefined;
+  return { planning, steps };
+}

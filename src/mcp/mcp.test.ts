@@ -83,8 +83,15 @@ test('a published tool reaches only its owner, live', async () => {
   await Bun.sleep(100);
   expect(founder.changes()).toBe(1);
 
-  const result = await founder.client.callTool({ name: 'paying_accounts', arguments: {} });
+  // A client that asks for progress hears what the call is doing.
+  const heard: string[] = [];
+  const result = await founder.client.callTool({ name: 'paying_accounts', arguments: {} }, undefined, {
+    onprogress: (update) => void heard.push(update.message ?? ''),
+  });
   expect(result.isError).toBeFalsy();
+  expect(heard).toEqual(['Reading billing accounts']);
+  const { steps } = result.structuredContent as { steps: { op: string; via?: string }[] };
+  expect(steps).toEqual([expect.objectContaining({ op: 'billing_accounts', via: 'billing table on the Sprite' })]);
   const { rows } = result.structuredContent as { rows: { plan: string }[] };
   expect(rows.map((row) => row.plan).toSorted()).toEqual(['Pro', 'Team']);
 

@@ -11,11 +11,15 @@ import {
   listLearnedTools,
   onCatalogChanged,
   runLearnedTool,
+  toLearnedFrom,
+  type Report,
 } from '../learner/learner.ts';
 import { CannotPlanError } from '../learner/planner.ts';
 import { refuseToolCall } from '../limits.ts';
 
 export const LEARNED_META = 'mcpizza/learned';
+export const LEARNED_FROM_META = 'mcpizza/learnedFrom';
+export const DEFINITION_META = 'mcpizza/definition';
 
 const INVESTIGATE: Tool = {
   name: 'investigate',
@@ -46,7 +50,12 @@ function catalog(userId: string): Tool[] {
         name: tool.name,
         description: tool.description,
         inputSchema: { ...tool.inputSchema, additionalProperties: false },
-        _meta: { [LEARNED_META]: true, 'mcpizza/learnedFrom': tool.learnedFrom },
+        // How the tool came to exist, for clients that want to show it.
+        _meta: {
+          [LEARNED_META]: true,
+          [LEARNED_FROM_META]: tool.learnedFrom.map(toLearnedFrom),
+          [DEFINITION_META]: tool.definition,
+        },
       }),
     ),
   ];
@@ -59,7 +68,12 @@ const ok = (value: object): CallToolResult => ({
 
 const failed = (message: string): CallToolResult => ({ content: [{ type: 'text', text: message }], isError: true });
 
-async function callTool(userId: string, name: string, args: Record<string, unknown>): Promise<CallToolResult> {
+async function callTool(
+  userId: string,
+  name: string,
+  args: Record<string, unknown>,
+  report: Report,
+): Promise<CallToolResult> {
   // Counted here so the limits cover external MCP clients as well as the page.
   const refusal = refuseToolCall(userId, name);
   if (refusal) return failed(refusal);
@@ -67,9 +81,9 @@ async function callTool(userId: string, name: string, args: Record<string, unkno
     if (name === 'investigate') {
       const question = typeof args.question === 'string' ? args.question.trim() : '';
       if (!question) return failed('investigate needs a "question" string.');
-      return ok(await investigate(userId, question.slice(0, 1000)));
+      return ok(await investigate(userId, question.slice(0, 1000), report));
     }
-    return ok(await runLearnedTool(userId, name, args));
+    return ok(await runLearnedTool(userId, name, args, report));
   } catch (error) {
     if (error instanceof CannotPlanError) return ok({ cannot_answer: error.message });
     if (error instanceof UnknownToolError || error instanceof InvalidArgumentsError || error instanceof ConnectorError) {
@@ -100,9 +114,21 @@ async function openSession(userId: string): Promise<Session> {
     },
   );
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: catalog(userId) }));
-  server.setRequestHandler(CallToolRequestSchema, async (request) =>
-    callTool(userId, request.params.name, request.params.arguments ?? {}),
-  );
+  server.setRequestHandler(CallToolRequestSchema, async (request, extra) => {
+    // A client that sent a progress token hears what the call is doing as it runs.
+    const progressToken = request.params._meta?.progressToken;
+    let progress = 0;
+    const report: Report = (message) => {
+      if (progressToken === undefined) return;
+      extra
+        .sendNotification({
+          method: 'notifications/progress',
+          params: { progressToken, progress: ++progress, message },
+        })
+        .catch(() => {});
+    };
+    return callTool(userId, request.params.name, request.params.arguments ?? {}, report);
+  });
 
   const session: Session = {
     userId,

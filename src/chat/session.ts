@@ -3,8 +3,9 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { env } from '../env.ts';
 import type { User } from '../identity.ts';
-import { LEARNED_META } from '../mcp/server.ts';
-import type { ToolInfo } from '../shared/api.ts';
+import { DEFINITION_META, LEARNED_FROM_META, LEARNED_META } from '../mcp/server.ts';
+import type { LearnedFrom, ToolInfo } from '../shared/api.ts';
+import type { Plan } from '../workflow/schema.ts';
 
 /**
  * The chat handler is an ordinary MCP client. For each identity it holds one
@@ -68,6 +69,8 @@ const toToolInfo = (tool: Tool): ToolInfo => ({
   description: tool.description ?? '',
   inputSchema: tool.inputSchema as ToolInfo['inputSchema'],
   learned: tool._meta?.[LEARNED_META] === true,
+  learnedFrom: tool._meta?.[LEARNED_FROM_META] as LearnedFrom[] | undefined,
+  definition: tool._meta?.[DEFINITION_META] as Plan | undefined,
 });
 
 /** `tools/list` for this identity, following every page. */

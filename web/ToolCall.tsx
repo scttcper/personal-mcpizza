@@ -10,6 +10,7 @@ import {
   CodeBlockTitle,
 } from '@/components/ui/code-block';
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/components/ui/item';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import {
   Trace,
   TraceCollapsible,
@@ -23,7 +24,16 @@ import {
 import { useHighlightedCode } from '@/hooks/use-highlighted-code';
 import { ExternalLink } from './format.tsx';
 import type { ToolItem } from './session.ts';
-import { collectLinks, formatDuration, learnedTool, shortUrl, summarizeArgs, type LearnedTool } from './util.ts';
+import {
+  collectLinks,
+  formatDuration,
+  learnedTool,
+  runReport,
+  shortUrl,
+  summarizeArgs,
+  type LearnedTool,
+  type RunReport,
+} from './util.ts';
 
 function JsonBlock({ title, value }: { title: string; value: unknown }) {
   // Results that were not JSON arrive as raw text and are shown untouched.
@@ -47,8 +57,48 @@ function JsonBlock({ title, value }: { title: string; value: unknown }) {
   );
 }
 
+/** What the call did, step by step: rows read, where each read went, and how long it took. */
+function Steps({ report }: { report: RunReport }) {
+  return (
+    <div className="overflow-hidden rounded-lg border border-input text-foreground dark:bg-input/30">
+      <Table className="text-xs">
+        <TableHeader>
+          <TableRow>
+            <TableHead>Step</TableHead>
+            <TableHead className="text-right">Rows</TableHead>
+            <TableHead>Read through</TableHead>
+            <TableHead className="text-right">Time</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {report.planning && (
+            <TableRow>
+              <TableCell className="font-mono">plan</TableCell>
+              <TableCell />
+              <TableCell className="text-muted-foreground">
+                {[report.planning.via, report.planning.model].filter(Boolean).join(', ')}
+              </TableCell>
+              <TableCell className="text-right tabular-nums">{formatDuration(report.planning.ms)}</TableCell>
+            </TableRow>
+          )}
+          {report.steps.map((step) => (
+            <TableRow key={step.id}>
+              <TableCell className="font-mono">{step.op}</TableCell>
+              <TableCell className="text-right tabular-nums">{step.rows}</TableCell>
+              <TableCell className="text-muted-foreground">{step.via ?? 'in memory'}</TableCell>
+              {/* A join's clock includes the reads it waited for, so only reads show a time. */}
+              <TableCell className="text-right tabular-nums">{step.via ? formatDuration(step.ms) : ''}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  );
+}
+
 function Details({ item }: { item: ToolItem }) {
   const { links, hidden } = collectLinks(item.result);
+  const report = runReport(item.result);
   return (
     <div className="flex min-w-0 flex-col gap-3">
       {links.length > 0 && (
@@ -63,6 +113,7 @@ function Details({ item }: { item: ToolItem }) {
           {hidden > 0 && <li>and {hidden} more in the result</li>}
         </ul>
       )}
+      {report && <Steps report={report} />}
       <JsonBlock title="Arguments" value={item.args ?? {}} />
       {item.result !== undefined && <JsonBlock title="Result" value={item.result} />}
     </div>
@@ -94,7 +145,15 @@ export const ToolCall = memo(function ToolCall({ item, live }: { item: ToolItem;
   const status = interrupted ? 'pending' : item.status === 'ok' ? undefined : item.status;
   const learned = learnedTool(item.result);
   const note =
-    item.status === 'error' ? 'failed' : interrupted ? 'interrupted' : item.ms === undefined ? '' : formatDuration(item.ms);
+    item.status === 'error'
+      ? 'failed'
+      : interrupted
+        ? 'interrupted'
+        : item.status === 'running'
+          ? (item.progress ?? '')
+          : item.ms === undefined
+            ? ''
+            : formatDuration(item.ms);
 
   return (
     <div className="flex min-w-0 flex-col gap-2.5">

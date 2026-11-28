@@ -3,9 +3,11 @@ import { liveSources } from '../connectors/index.ts';
 import { githubVia } from '../connectors/github.ts';
 import { sentryVia } from '../connectors/sentry.ts';
 import { db, schema } from '../db/index.ts';
-import type { ToolInfo } from '../shared/api.ts';
+import { env } from '../env.ts';
+import { llmVia } from '../llm.ts';
+import type { LearnedFrom, ToolInfo } from '../shared/api.ts';
 import { execute, type Execution, type StepTrace } from '../workflow/executor.ts';
-import { HOURS_MAX, HOURS_MIN, type Params, type Plan, type Row } from '../workflow/schema.ts';
+import { HOURS_MAX, HOURS_MIN, type Params, type Plan, type Row, type SourceStep } from '../workflow/schema.ts';
 import { sha256, signatureOf } from '../workflow/signature.ts';
 import { nameTool } from './naming.ts';
 import { planQuestion, type PriorRun } from './planner.ts';
@@ -24,13 +26,31 @@ export interface LearnedToolNotice {
   learned_from: string[];
 }
 
+/** One executed step, with where a read went. */
+export type StepReport = StepTrace & { via?: string };
+
+/** Tells the caller what a long call is doing. Sent to MCP clients as progress. */
+export type Report = (message: string) => void;
+
+const READING: Record<SourceStep['op'], string> = {
+  sentry_events: 'Reading Sentry events',
+  sentry_count: 'Counting Sentry events',
+  sentry_issue_frames: 'Reading Sentry stack frames',
+  billing_accounts: 'Reading billing accounts',
+  github_pr_files: 'Reading GitHub pull requests',
+};
+
+const BILLING_VIA = 'billing table on the Sprite';
+
 /** What every tool call returns: the answer rows plus the evidence behind them. */
 export interface WorkflowResult {
   rows: Row[];
   row_count: number;
   parameters: Params;
-  steps: StepTrace[];
+  steps: StepReport[];
   connectors: string[];
+  /** Present on `investigate` results: the model that wrote the plan and how long it took. */
+  planning?: { model: string; ms: number; via: string };
   /** Present on `investigate` results: the workflow the planner wrote. */
   plan?: Plan;
   /** Present when this call taught the server a new tool. */
@@ -73,24 +93,33 @@ function requestKey(signature: string, params: Params, now = new Date()): string
   return sha256(`${signature}|${JSON.stringify(sorted)}|${now.toISOString().slice(0, 10)}`).slice(0, 32);
 }
 
-async function connectorsUsed(plan: Plan): Promise<string[]> {
-  const ops = new Set(plan.steps.map((step) => step.op));
-  const used: string[] = [];
-  if ([...ops].some((op) => op.startsWith('sentry_'))) used.push(await sentryVia());
-  if (ops.has('github_pr_files')) used.push(await githubVia());
-  if (ops.has('billing_accounts')) used.push('demo billing table (SQLite on the Sprite)');
-  return used;
+/** Where a step's read went: a Sprites connector, the billing table, or nowhere for a transform. */
+async function viaFor(op: StepTrace['op']): Promise<string | undefined> {
+  if (op.startsWith('sentry_')) return sentryVia();
+  if (op === 'github_pr_files') return githubVia();
+  if (op === 'billing_accounts') return BILLING_VIA;
+  return undefined;
 }
 
-async function toResult(plan: Plan, params: Params, execution: Execution): Promise<WorkflowResult> {
+async function toResult(params: Params, execution: Execution): Promise<WorkflowResult> {
+  const steps = await Promise.all(
+    execution.trace.map(async (step): Promise<StepReport> => {
+      const via = await viaFor(step.op);
+      return via ? { ...step, via } : step;
+    }),
+  );
   return {
     rows: execution.rows.slice(0, MAX_RESULT_ROWS),
     row_count: execution.rows.length,
     parameters: params,
-    steps: execution.trace,
-    connectors: await connectorsUsed(plan),
+    steps,
+    connectors: [...new Set(steps.flatMap((step) => (step.via ? [step.via] : [])))],
   };
 }
+
+/** A stored `learnedFrom` entry, whichever shape it was written in. */
+export const toLearnedFrom = (entry: LearnedFrom | string): LearnedFrom =>
+  typeof entry === 'string' ? { question: entry, params: {} } : entry;
 
 /** Most recent run of each distinct workflow, so the planner can recognize a repeat. */
 function priorRuns(userId: string): PriorRun[] {
@@ -111,7 +140,7 @@ function priorRuns(userId: string): PriorRun[] {
  * Parameters whose values differed between the runs become required inputs; the
  * choices both runs shared stay fixed inside the definition.
  */
-async function promote(userId: string, signature: string): Promise<LearnedTool | undefined> {
+async function promote(userId: string, signature: string, report: Report): Promise<LearnedTool | undefined> {
   const owned = and(eq(tools.ownerId, userId), eq(tools.signature, signature));
   if (db.select({ id: tools.id }).from(tools).where(owned).get()) return undefined;
 
@@ -126,6 +155,7 @@ async function promote(userId: string, signature: string): Promise<LearnedTool |
   if (!latest || !earlier) return undefined;
 
   const definition = latest.plan;
+  report('Second run of this workflow. Replaying both runs');
 
   // Replay the definition against the rows each run actually read. Both must reproduce.
   for (const run of [earlier, latest]) {
@@ -136,6 +166,7 @@ async function promote(userId: string, signature: string): Promise<LearnedTool |
     }
   }
 
+  report('Naming and publishing a new tool');
   const naming = await nameTool({ questions: [earlier.question, latest.question], definition });
 
   const properties: NonNullable<ToolInfo['inputSchema']['properties']> = {};
@@ -163,7 +194,7 @@ async function promote(userId: string, signature: string): Promise<LearnedTool |
     description: naming.description,
     inputSchema: { type: 'object', properties, required },
     definition,
-    learnedFrom: [earlier.question, latest.question],
+    learnedFrom: [earlier, latest].map((run) => ({ question: run.question, params: run.params })),
   });
 }
 
@@ -187,9 +218,13 @@ export function publishTool(tool: Omit<typeof tools.$inferInsert, 'id'>): Learne
  * The built-in tool: plan the question, run it, remember what worked, and publish a
  * dedicated tool when this is the second time the user has run the workflow.
  */
-export async function investigate(userId: string, question: string): Promise<WorkflowResult> {
+export async function investigate(userId: string, question: string, report: Report = () => {}): Promise<WorkflowResult> {
+  report('Planning the reads');
+  const planStarted = performance.now();
   const plan = await planQuestion(question, priorRuns(userId));
-  const execution = await execute(plan, plan.params, liveSources);
+  const planning = { model: env.llm.plannerModel, ms: Math.round(performance.now() - planStarted), via: await llmVia() };
+
+  const execution = await execute(plan, plan.params, liveSources, { onRead: (step) => report(READING[step.op]) });
   const signature = signatureOf(plan);
 
   const record = {
@@ -207,9 +242,9 @@ export async function investigate(userId: string, question: string): Promise<Wor
     .onConflictDoUpdate({ target: [runs.userId, runs.requestKey], set: record })
     .run();
 
-  const result: WorkflowResult = { ...(await toResult(plan, plan.params, execution)), plan };
+  const result: WorkflowResult = { ...(await toResult(plan.params, execution)), planning, plan };
 
-  const learned = await promote(userId, signature).catch((error) => {
+  const learned = await promote(userId, signature, report).catch((error) => {
     console.error('[learner] promotion failed', error);
     return undefined;
   });
@@ -218,7 +253,7 @@ export async function investigate(userId: string, question: string): Promise<Wor
       name: learned.name,
       description: learned.description,
       inputs: Object.keys(learned.inputSchema.properties ?? {}),
-      learned_from: learned.learnedFrom,
+      learned_from: learned.learnedFrom.map((entry) => toLearnedFrom(entry).question),
     };
   } else {
     const existing = db
@@ -235,7 +270,12 @@ export class UnknownToolError extends Error {}
 export class InvalidArgumentsError extends Error {}
 
 /** Runs a learned tool for its owner. No planning model is involved. */
-export async function runLearnedTool(userId: string, name: string, args: Record<string, unknown>): Promise<WorkflowResult> {
+export async function runLearnedTool(
+  userId: string,
+  name: string,
+  args: Record<string, unknown>,
+  report: Report = () => {},
+): Promise<WorkflowResult> {
   const tool = db
     .select()
     .from(tools)
@@ -259,6 +299,6 @@ export async function runLearnedTool(userId: string, name: string, args: Record<
     params[param] = number;
   }
 
-  const execution = await execute(tool.definition, params, liveSources);
-  return toResult(tool.definition, params, execution);
+  const execution = await execute(tool.definition, params, liveSources, { onRead: (step) => report(READING[step.op]) });
+  return toResult(params, execution);
 }

@@ -163,7 +163,14 @@ export async function runChat(user: User, text: string, emit: (event: ChatEvent)
         let result: unknown;
         let isError = false;
         try {
-          const response = await session.client.callTool({ name, arguments: args }, undefined, { timeout: 120_000 });
+          const response = await session.client.callTool({ name, arguments: args }, undefined, {
+            timeout: 120_000,
+            resetTimeoutOnProgress: true,
+            // The server narrates long calls with MCP progress notifications.
+            onprogress: (update) => {
+              if (update.message) push({ kind: 'tool', id: call.id, name, args, status: 'running', progress: update.message });
+            },
+          });
           const content = (response.content ?? []) as { type: string; text?: string }[];
           resultText = content
             .filter((part) => part.type === 'text')

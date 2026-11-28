@@ -1,4 +1,5 @@
-/** Types shared by the Hono API and the browser terminal. */
+/** Types shared by the Hono API and the browser page. */
+import type { Plan } from '../workflow/schema.ts';
 
 export type Persona = 'founder' | 'engineer';
 
@@ -15,6 +16,16 @@ export interface ToolInfo {
   };
   /** False for the built-in `investigate` tool, true for tools the server learned. */
   learned: boolean;
+  /** For a learned tool: the two runs it was promoted from. */
+  learnedFrom?: LearnedFrom[];
+  /** For a learned tool: the workflow it runs. `params` holds the defaults. */
+  definition?: Plan;
+}
+
+/** One of the runs a tool was learned from. */
+export interface LearnedFrom {
+  question: string;
+  params: Record<string, number>;
 }
 
 export type TranscriptItem =
@@ -26,6 +37,8 @@ export type TranscriptItem =
       name: string;
       args: unknown;
       status: 'running' | 'ok' | 'error';
+      /** While running: the latest MCP progress message from the server. */
+      progress?: string;
       /** Parsed JSON tool result when available, otherwise the raw text. */
       result?: unknown;
       ms?: number;

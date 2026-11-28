@@ -43,6 +43,8 @@ export interface ExecuteOptions {
   now?: Date;
   /** Replay recorded source rows instead of calling connectors. */
   replay?: Record<string, Row[]>;
+  /** Called as each live connector read starts. */
+  onRead?: (step: SourceStep) => void;
 }
 
 const HOUR_MS = 3_600_000;
@@ -140,6 +142,7 @@ export async function execute(plan: Plan, params: Params, sources: Sources, opti
         const recorded = options.replay[key];
         read = recorded ? Promise.resolve(recorded) : Promise.reject(new Error(`No recorded rows for step "${step.id}"`));
       } else {
+        options.onRead?.(step);
         read = readSource(step);
       }
       read = read.then((rows) => (fixtures[key] = rows));
@@ -187,6 +190,9 @@ export async function execute(plan: Plan, params: Params, sources: Sources, opti
   };
 
   const rows = await run(plan.result);
+  // Steps finish in whatever order the reads return; report them in plan order.
+  const order = new Map(plan.steps.map((step, index) => [step.id, index]));
+  trace.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
   return {
     rows,
     columns: columns.get(plan.result) ?? [],

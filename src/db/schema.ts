@@ -1,5 +1,5 @@
 import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
-import type { Persona, ToolInfo, TranscriptItem } from '../shared/api.ts';
+import type { LearnedFrom, Persona, ToolInfo, TranscriptItem } from '../shared/api.ts';
 import type { Params, Plan, Row } from '../workflow/schema.ts';
 import type { ChatMessage } from '../llm.ts';
 
@@ -61,7 +61,8 @@ export const tools = sqliteTable(
     inputSchema: text('input_schema', { mode: 'json' }).$type<ToolInfo['inputSchema']>().notNull(),
     /** The executable workflow. `definition.params` holds the defaults. */
     definition: text('definition', { mode: 'json' }).$type<Plan>().notNull(),
-    learnedFrom: text('learned_from', { mode: 'json' }).$type<string[]>().notNull(),
+    /** The two runs behind the tool. Rows written before params were kept hold bare questions. */
+    learnedFrom: text('learned_from', { mode: 'json' }).$type<(LearnedFrom | string)[]>().notNull(),
     createdAt: createdAt(),
   },
   (t) => [
