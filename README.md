@@ -43,7 +43,7 @@ Every browser gets its own workspace, so your catalog is yours.
 
 ## What is real
 
-The terminal look is the only simulated part. The chat handler is an ordinary MCP client: it
+Nothing in the chat page is scripted. The chat handler is an ordinary MCP client: it
 connects to this server's authenticated `/mcp` endpoint, fills the panel from `tools/list`,
 refreshes on `notifications/tools/list_changed`, and sends every model-selected call through
 `tools/call`. You can point your own MCP client at the same endpoint. The demo page shows
@@ -67,15 +67,21 @@ so the demo always has recent data.
 ## Stack
 
 TypeScript on Bun, [Hono](https://hono.dev), `@hono/mcp` with MCP SDK v1 Streamable HTTP
-sessions, Zod 4, Drizzle on `bun:sqlite`, and a React 19 front end bundled by Bun.
+sessions, Zod 4 and Drizzle on `bun:sqlite`. The front end is React 19 on
+[shadcn/ui](https://ui.shadcn.com) with Base UI primitives and Tailwind v4, built by Vite. The
+conversation uses shadcn's chat components (message scroller, bubbles, trace lines for tool calls).
 
 ## Development
 
 ```bash
 pnpm install
 cp .env.example .env
+pnpm run build:web
 pnpm run dev
 ```
+
+For front-end work, `pnpm run dev:web` starts Vite with `/api` and `/mcp` proxied to the server,
+and `bun scripts/mock-api.ts` serves the built page against canned data on port 8787.
 
 ```bash
 pnpm test

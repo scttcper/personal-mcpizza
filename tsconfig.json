@@ -3,7 +3,11 @@
     "target": "ESNext",
     "module": "Preserve",
     "moduleResolution": "bundler",
-    "lib": ["ESNext", "DOM", "DOM.Iterable"],
+    "lib": [
+      "ESNext",
+      "DOM",
+      "DOM.Iterable"
+    ],
     "jsx": "react-jsx",
     "strict": true,
     "noUncheckedIndexedAccess": true,
@@ -11,7 +15,21 @@
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
-    "types": ["bun"]
+    "types": [
+      "bun",
+      "vite/client"
+    ],
+    "paths": {
+      "@/*": [
+        "./web/*"
+      ]
+    }
   },
-  "include": ["src", "web", "scripts", "drizzle.config.ts"]
+  "include": [
+    "src",
+    "web",
+    "scripts",
+    "drizzle.config.ts",
+    "vite.config.ts"
+  ]
 }

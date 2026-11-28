@@ -1,0 +1,115 @@
+import type { ToolInfo } from '../src/shared/api.ts';
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+const TRAILING_PUNCTUATION = /[.,;:!?'"*]+$/;
+const CLOSERS: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
+
+function count(text: string, char: string): number {
+  return text.split(char).length - 1;
+}
+
+/** Drops sentence punctuation and unbalanced closing brackets that trail a URL found in prose. */
+export function trimUrl(raw: string): string {
+  let url = raw.replace(TRAILING_PUNCTUATION, '');
+  for (;;) {
+    const last = url.at(-1);
+    const opener = last === undefined ? undefined : CLOSERS[last];
+    if (last === undefined || opener === undefined || count(url, last) <= count(url, opener)) {
+      return url;
+    }
+    url = url.slice(0, -1).replace(TRAILING_PUNCTUATION, '');
+  }
+}
+
+const URL_IN_TEXT = /https?:\/\/[^\s<>"'`\\]+/g;
+
+/** Every unique http(s) URL held in a string anywhere inside `value`, in first-seen order. */
+export function collectLinks(value: unknown, cap = 12): { links: string[]; hidden: number } {
+  const seen = new Set<string>();
+  const visit = (node: unknown, depth: number): void => {
+    if (depth > 32) return;
+    if (typeof node === 'string') {
+      for (const match of node.matchAll(URL_IN_TEXT)) {
+        const url = trimUrl(match[0]);
+        if (URL.canParse(url)) seen.add(url);
+      }
+    } else if (Array.isArray(node)) {
+      for (const child of node) visit(child, depth + 1);
+    } else if (isRecord(node)) {
+      for (const child of Object.values(node)) visit(child, depth + 1);
+    }
+  };
+  visit(value, 0);
+  const all = [...seen];
+  return { links: all.slice(0, cap), hidden: Math.max(0, all.length - cap) };
+}
+
+/** `https://www.example.com/a/b/` → `example.com/a/b`, middle-truncated when long. */
+export function shortUrl(href: string, max = 58): string {
+  let label = href.replace(/^https?:\/\//, '');
+  try {
+    const url = new URL(href);
+    label = url.host.replace(/^www\./, '') + url.pathname.replace(/\/$/, '') + url.search + url.hash;
+  } catch {
+    // Keep the scheme-stripped original.
+  }
+  if (label.length <= max) return label;
+  const head = Math.ceil(max * 0.6);
+  return `${label.slice(0, head)}…${label.slice(-(max - head - 1))}`;
+}
+
+function compact(value: unknown, max = 72): string {
+  const text = JSON.stringify(value) ?? String(value);
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+/** One-line call arguments for a tool header: `hours: 48, env: "production"`. */
+export function summarizeArgs(args: unknown): string {
+  if (args === null || args === undefined) return '';
+  if (!isRecord(args)) return compact(args);
+  return Object.entries(args)
+    .map(([key, value]) => `${key}: ${compact(value)}`)
+    .join(', ');
+}
+
+export function formatDuration(ms: number): string {
+  return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`;
+}
+
+export function toolParams(tool: ToolInfo): string[] {
+  return Object.keys(tool.inputSchema?.properties ?? {});
+}
+
+export interface LearnedTool {
+  name: string;
+  description: string;
+  inputs: string[];
+}
+
+function inputNames(inputs: unknown): string[] {
+  if (Array.isArray(inputs)) {
+    return inputs.flatMap((input) => {
+      if (typeof input === 'string') return [input];
+      return isRecord(input) && typeof input.name === 'string' ? [input.name] : [];
+    });
+  }
+  if (isRecord(inputs)) {
+    return Object.keys(isRecord(inputs.properties) ? inputs.properties : inputs);
+  }
+  return [];
+}
+
+/** Reads the `learned_tool` announcement from a tool result, if the call published one. */
+export function learnedTool(result: unknown): LearnedTool | undefined {
+  if (!isRecord(result)) return undefined;
+  const raw = result.learned_tool;
+  if (!isRecord(raw) || typeof raw.name !== 'string' || !raw.name) return undefined;
+  return {
+    name: raw.name,
+    description: typeof raw.description === 'string' ? raw.description : '',
+    inputs: inputNames(raw.inputs),
+  };
+}
