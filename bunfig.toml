@@ -1,0 +1,3 @@
+[test]
+# Point every test file at a throwaway port and database before any module reads the env.
+preload = ["./src/test-setup.ts"]

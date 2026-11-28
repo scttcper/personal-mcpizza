@@ -6,11 +6,9 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 // The compatibility check from the plan: two users stay connected, a tool is published
 // for one of them, and only its owner discovers it and can call it.
 
-const PORT = 18_000 + Math.floor(Math.random() * 1000);
-const DB = `./data/test-${PORT}.sqlite`;
-process.env.PORT = String(PORT);
-process.env.DATABASE_PATH = DB;
-process.env.SENTRY_SEED_DSN = '';
+// The port and database come from src/test-setup.ts, which bunfig preloads.
+const PORT = Number(process.env.PORT);
+const DB = process.env.DATABASE_PATH!;
 
 let identity: typeof import('../identity.ts');
 let learner: typeof import('../learner/learner.ts');
