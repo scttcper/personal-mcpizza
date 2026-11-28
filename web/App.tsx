@@ -15,20 +15,22 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '@/components/ui/item';
 import { Spinner } from '@/components/ui/spinner';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { cn } from '@/lib/utils';
 import type { Persona, StateResponse } from '../src/shared/api.ts';
 import { describeError, fetchState, newChat, resetDemo } from './api.ts';
 import { Chat } from './Chat.tsx';
+import { PizzaMark, Wordmark } from './PizzaMark.tsx';
 
 const IDENTITIES = [
   {
     id: 'founder',
     label: 'Founder',
-    about: 'Wants to know which bugs are hurting paying customers. Reads Sentry and billing.',
+    about: 'Which bugs are hurting paying customers? Reads Sentry and billing.',
   },
   {
     id: 'engineer',
     label: 'Engineer',
-    about: 'Wants to know which errors come from code in their open pull requests. Reads Sentry and GitHub.',
+    about: 'Which errors come from code in my open pull requests? Reads Sentry and GitHub.',
   },
 ] as const satisfies readonly { id: Persona; label: string; about: string }[];
 
@@ -77,36 +79,86 @@ function startLoad(persona: Persona, mode: 'resume' | 'new-chat'): Load {
   };
 }
 
-/** The first thing a visitor sees: what this is, and a choice of who to be. */
+/** Tool names that appear beside the mark in the opening dialog, one per lit slice. */
+const PREVIEW_TOOLS = [
+  { name: 'investigate', params: 'question' },
+  { name: 'paid_customer_impact', params: 'hours' },
+  { name: 'export_error_trend', params: 'hours' },
+];
+const PREVIEW_STAGGER_MS = 800;
+
+/**
+ * The first thing a visitor sees. The mark lights a slice as each tool name appears,
+ * which is the whole idea in two seconds; then they choose who to be.
+ */
 function IdentityPicker({ open, onPick }: { open: boolean; onPick: (persona: Persona) => void }) {
   return (
     <Dialog open={open} disablePointerDismissal>
-      <DialogContent showCloseButton={false} className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>Personal MCPizza</DialogTitle>
-          <DialogDescription>
-            An MCP server that starts with one tool and learns new ones from the questions you repeat. Pick who to sign
-            in as. Each identity earns its own private tools.
-          </DialogDescription>
-        </DialogHeader>
-        <ItemGroup className="gap-2">
-          {IDENTITIES.map((identity) => (
-            <Item
-              key={identity.id}
-              variant="outline"
-              className="cursor-pointer text-left hover:bg-muted"
-              render={<button type="button" onClick={() => onPick(identity.id)} />}
-            >
-              <ItemContent>
-                <ItemTitle>{identity.label}</ItemTitle>
-                <ItemDescription className="line-clamp-none">{identity.about}</ItemDescription>
-              </ItemContent>
-              <ItemActions>
-                <ChevronRightIcon className="size-4 text-muted-foreground" />
-              </ItemActions>
-            </Item>
-          ))}
-        </ItemGroup>
+      <DialogContent showCloseButton={false} className="gap-0 overflow-hidden p-0 sm:max-w-xl">
+        <div aria-hidden="true" className="flex items-center gap-6 border-b bg-muted/40 px-6 py-6 max-sm:gap-4 max-sm:px-4">
+          <PizzaMark
+            detailed
+            filled={PREVIEW_TOOLS.length}
+            animateFrom={1}
+            stagger={PREVIEW_STAGGER_MS}
+            className="size-28 max-sm:size-20"
+          />
+          <div className="flex min-w-0 flex-col gap-2">
+            <span className="text-xs font-medium text-muted-foreground">Your tools</span>
+            <ul className="flex flex-col gap-1.5 font-mono text-sm max-sm:text-xs">
+              {PREVIEW_TOOLS.map((tool, index) => (
+                <li
+                  key={tool.name}
+                  className={cn('flex items-center gap-2', index > 0 && 'animate-rise-in motion-reduce:animate-none')}
+                  style={index > 0 ? { animationDelay: `${index * PREVIEW_STAGGER_MS}ms` } : undefined}
+                >
+                  <span className="size-2 shrink-0 rounded-[2px] bg-brand" />
+                  <span className="truncate">
+                    {tool.name}
+                    <span className="text-muted-foreground">({tool.params})</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+        <div className="flex flex-col gap-5 p-6 max-sm:p-4">
+          <DialogHeader>
+            <DialogTitle className="text-xl">
+              <Wordmark />
+            </DialogTitle>
+            <DialogDescription className="text-base text-pretty">
+              An MCP server that starts with one tool. Ask the same kind of question twice and it becomes a tool of
+              your own.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-2">
+            <p className="text-sm font-medium">Sign in as</p>
+            <ItemGroup className="gap-2">
+              {IDENTITIES.map((identity) => (
+                <Item
+                  key={identity.id}
+                  variant="outline"
+                  size="sm"
+                  className="cursor-pointer text-left hover:bg-muted"
+                  render={<button type="button" onClick={() => onPick(identity.id)} />}
+                >
+                  <ItemContent>
+                    <ItemTitle>{identity.label}</ItemTitle>
+                    <ItemDescription className="line-clamp-none">{identity.about}</ItemDescription>
+                  </ItemContent>
+                  <ItemActions>
+                    <ChevronRightIcon className="size-4 text-muted-foreground" />
+                  </ItemActions>
+                </Item>
+              ))}
+            </ItemGroup>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Each identity keeps its own private tools. Runs on a Fly.io Sprite and reads Sentry and GitHub through
+            Sprites connectors.
+          </p>
+        </div>
       </DialogContent>
     </Dialog>
   );
@@ -174,7 +226,10 @@ function Header({
 }) {
   return (
     <header className="flex h-12 shrink-0 items-center gap-3 border-b px-4">
-      <h1 className="text-sm font-semibold whitespace-nowrap">Personal MCPizza</h1>
+      <h1 className="flex items-center gap-2 text-sm">
+        <PizzaMark slices={6} className="size-5" />
+        <Wordmark />
+      </h1>
       {pending && <Spinner className="text-muted-foreground" />}
       {persona && (
         <div className="ml-auto flex items-center gap-2">

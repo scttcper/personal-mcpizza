@@ -21,6 +21,7 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle }
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 import type { Persona, StateResponse, ToolInfo } from '../src/shared/api.ts';
+import { PizzaMark } from './PizzaMark.tsx';
 import { toolParams } from './util.ts';
 
 const ADDED = 'animate-row-added motion-reduce:animate-none';
@@ -107,8 +108,18 @@ export function ToolsPanel({
       className="flex shrink-0 flex-col gap-3 border-b p-4 md:order-last md:w-80 md:overflow-y-auto md:border-b-0 md:border-l lg:w-96"
     >
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold" aria-live="polite">
-          Your tools <span className="text-muted-foreground tabular-nums">({tools.length})</span>
+        <h2 className="flex items-center gap-2 text-lg font-semibold" aria-live="polite">
+          {/* One lit slice per tool. A slice that was just earned animates in. */}
+          <PizzaMark
+            key={highlight.seq}
+            filled={tools.length}
+            animateFrom={highlight.names.length > 0 ? tools.length - highlight.names.length : undefined}
+            stagger={150}
+            className="size-6"
+          />
+          <span>
+            Your tools <span className="text-muted-foreground tabular-nums">({tools.length})</span>
+          </span>
         </h2>
         <div className="md:hidden">
           <ConnectDialog mcp={mcp} />

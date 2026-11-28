@@ -1,4 +1,4 @@
-# Personal MCPizza 🍕
+# <img src="web/public/favicon.svg" width="30" align="top" alt="" /> Personal MCPizza
 
 An MCP server that starts with **one tool** and learns new ones as you work.
 
