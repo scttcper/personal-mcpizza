@@ -1,0 +1,89 @@
+import * as z from 'zod';
+import { env } from '../env.ts';
+import { completeWithTool } from '../llm.ts';
+import type { Plan } from '../workflow/schema.ts';
+import { signatureOf } from '../workflow/signature.ts';
+
+export interface ToolNaming {
+  name: string;
+  description: string;
+  paramDescriptions: Record<string, string>;
+}
+
+const NamingSchema = z.object({
+  name: z.string(),
+  description: z.string(),
+  param_descriptions: z.record(z.string(), z.string()).optional(),
+});
+
+const sanitize = (name: string): string =>
+  name
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .replace(/^(\d)/, 't_$1')
+    .slice(0, 48);
+
+/** Used when the naming model is unavailable. Dull but always valid. */
+function fallback(definition: Plan): ToolNaming {
+  const result = definition.steps.find((step) => step.id === definition.result);
+  return {
+    name: sanitize(`${result?.id ?? 'workflow'}_${signatureOf(definition).slice(0, 4)}`),
+    description: `Runs a saved ${definition.steps.map((step) => step.op).join(' → ')} workflow against live data.`,
+    paramDescriptions: { hours: 'How many hours back to look' },
+  };
+}
+
+/** Asks the model for a callable name and one-line description for a workflow. */
+export async function nameTool(input: { questions: string[]; definition: Plan }): Promise<ToolNaming> {
+  try {
+    const { args } = await completeWithTool<unknown>({
+      model: env.llm.chatModel,
+      maxTokens: 400,
+      messages: [
+        {
+          role: 'system',
+          content:
+            'You name a reusable tool for a workflow a user has run twice. Call name_tool. ' +
+            'name: snake_case, 2 to 4 words, a noun phrase for what the tool reports (for example paid_customer_impact, export_error_trend, issues_in_my_prs). ' +
+            'No verbs like get or fetch, no mention of hours or time. ' +
+            'description: one sentence under 150 characters saying what it returns and which systems it reads. ' +
+            'param_descriptions: a short description for each parameter.',
+        },
+        {
+          role: 'user',
+          content: `Questions the user asked:\n${input.questions.map((q) => `- ${q}`).join('\n')}\n\nWorkflow:\n${JSON.stringify(input.definition)}\n\nParameters: ${Object.keys(input.definition.params).join(', ')}`,
+        },
+      ],
+      tools: [
+        {
+          type: 'function',
+          function: {
+            name: 'name_tool',
+            description: 'Name the tool.',
+            parameters: {
+              type: 'object',
+              properties: {
+                name: { type: 'string' },
+                description: { type: 'string' },
+                param_descriptions: { type: 'object', additionalProperties: { type: 'string' } },
+              },
+              required: ['name', 'description'],
+            },
+          },
+        },
+      ],
+    });
+    const parsed = NamingSchema.parse(args);
+    const name = sanitize(parsed.name);
+    if (name.length < 3) return fallback(input.definition);
+    return {
+      name,
+      description: parsed.description.trim().slice(0, 200),
+      paramDescriptions: { ...fallback(input.definition).paramDescriptions, ...parsed.param_descriptions },
+    };
+  } catch (error) {
+    console.warn('[learner] naming model failed, using fallback name', error);
+    return fallback(input.definition);
+  }
+}
