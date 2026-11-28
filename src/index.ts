@@ -166,6 +166,9 @@ app.post('/api/chat', async (c) => {
   });
 });
 
+// The explainer's assets are relative, so it has to be reached with the trailing slash.
+app.get('/demo', (c) => c.redirect('/demo/'));
+
 app.use('/*', serveStatic({ root: './dist/web' }));
 
 const server = Bun.serve({

@@ -156,7 +156,15 @@ function IdentityPicker({ open, onPick }: { open: boolean; onPick: (persona: Per
           </div>
           <p className="text-xs text-muted-foreground">
             Each identity keeps its own private tools. Runs on a Fly.io Sprite and reads Sentry and GitHub through
-            Sprites connectors.
+            Sprites connectors.{' '}
+            <a
+              href="/demo/"
+              target="_blank"
+              rel="noreferrer"
+              className="font-medium text-foreground underline underline-offset-4 hover:text-muted-foreground"
+            >
+              Watch the 37-second explainer
+            </a>
           </p>
         </div>
       </DialogContent>

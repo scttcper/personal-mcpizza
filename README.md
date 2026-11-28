@@ -9,6 +9,10 @@ planning model in the loop.
 
 **Live demo:** https://personal-mcpizza-jdt.sprites.app
 
+**37-second explainer:** [watch it](https://personal-mcpizza-jdt.sprites.app/demo/), or grab the
+[MP4](web/public/demo/personal-mcpizza-demo.mp4). It is an animation in the style of 90s clip
+art, drawn in SVG and rendered by [`scripts/render-demo.mjs`](scripts/render-demo.mjs).
+
 Built for [Fly.io Hacksgiving 2026](https://fly.io/hacksgiving/). It runs on a Fly.io Sprite and
 reads everything through Sprites connectors.
 

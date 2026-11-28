@@ -1,0 +1,65 @@
+:root {
+  color-scheme: dark;
+  --scale: 1;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #000;
+}
+
+#frame {
+  position: fixed;
+  inset: 0;
+  cursor: pointer;
+}
+
+#stage {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 1280px;
+  height: 720px;
+  overflow: hidden;
+  transform: translate(-50%, -50%) scale(var(--scale));
+  transform-origin: 50% 50%;
+  background: #008080;
+}
+
+#stage > svg {
+  display: block;
+  width: 1280px;
+  height: 720px;
+}
+
+#stage text {
+  user-select: none;
+}
+
+#hint {
+  position: fixed;
+  right: 12px;
+  bottom: 8px;
+  margin: 0;
+  font: 12px/1.2 Tahoma, Verdana, sans-serif;
+  color: #9a9a9a;
+  opacity: 0;
+  transition: opacity 0.4s;
+  pointer-events: none;
+}
+
+body.ended #hint {
+  opacity: 1;
+}
+
+/* Recording and frozen frames never show the hint. */
+body.frozen #hint {
+  display: none;
+}
