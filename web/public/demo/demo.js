@@ -617,15 +617,6 @@ const question = (window) => `
   <g transform="translate(-18 -4)">${ink(oval(0, 0, 23, 23, { j: 0.6 }), C.paper, { w: 1.2, off: [1.8, 2.2] })}${brush([[0, -14], [1, 1]], [4, 3])}${brush([[1, 1], [11, 8]], [4, 3])}</g>
   <text x="62" y="18" text-anchor="middle" font-family="'Comic Sans MS', 'Chalkboard SE', cursive" font-weight="700" font-size="46" fill="${C.blue}">${window}</text>`;
 
-const PIZZA_BOX = () => `
-  ${ground(0, 96, 160, 16)}
-  ${ink(poly([[-128, -46], [-70, -176], [140, -184], [118, -52]], { j: 2, sub: 1, round: 0.2 }), C.cardboardDark, { w: 1.5 })}
-  ${patch(poly([[-104, -58], [-58, -162], [124, -168], [106, -62]], { j: 1.5, sub: 0 }), C.cardboard)}
-  ${line([-40, -140], [-62, -92], [2, 6, 2], '#f6d9a4')}
-  ${ink(poly([[-142, -48], [122, -54], [150, 60], [150, 88], [-126, 96], [-130, 66]], { j: 2, sub: 1, round: 0.2 }), C.cardboard, { w: 1.6, off: [2.6, 3.4] })}
-  ${patch(poly([[-128, 66], [148, 60], [148, 86], [-124, 94]], { j: 1, sub: 0 }), C.cardboardDark)}
-  ${brush([[-130, 66], [10, 63], [148, 60]], [2, 3, 2])}`;
-
 /** A cable that coils between two points, returned as a path `d`. */
 function curlyCable(a, b, loops = 3, r = 13) {
   const pts = [];
@@ -664,7 +655,9 @@ const STAR = (fill, r = 24) => ink(burstD(r, r * 0.36, 4, 0.05), fill, { w: 1.3,
 // ---------------------------------------------------------------------------
 // Scenes.
 
-const CABLE = curlyCable([902, 372], [990, 520], 3, 14);
+/** The desk group sits a little right of centre now the server is a small pizza. */
+const DESK_SHIFT = 70;
+const CABLE = curlyCable([902, 372], [1042, 470], 3, 12);
 
 const scenes = {
   logo: () => `
@@ -707,6 +700,7 @@ const scenes = {
       ['dots', 770, 678, C.teal, 30, C.magenta],
       ['ring', 1226, 160, C.magenta],
     ])}
+    <g transform="translate(${DESK_SHIFT} 0)">
     ${ground(700, 606, 300, 16)}
     ${ink(poly([[436, 478], [944, 470], [996, 498], [996, 524], [404, 532], [404, 506]], { j: 2, sub: 1, round: 0.2 }), C.purple, { w: 1.6, off: [3, 4] })}
     ${patch(poly([[408, 508], [992, 500], [992, 520], [408, 528]], { j: 1, sub: 0 }), '#5a005a')}
@@ -714,12 +708,8 @@ const scenes = {
     ${brush([[980, 522], [982, 562], [984, 602]], [15, 13, 12])}
     ${brush([[466, 490], [466, 540], [468, 578]], [10, 9])}
     ${brush([[930, 486], [932, 540], [934, 574]], [10, 9])}
-    ${node('box', 1104, 504, PIZZA_BOX())}
-    ${pizzaNode('dp', 1108, 510, 150)}
-    ${node('dp-work', 1108, 510, ticks(88, 24, { n: 5, from: 205, to: 335, w: 7 }))}
     ${node('pc', 640, 364, COMPUTER())}
     <path id="cable" d="${CABLE}" fill="none" stroke="${C.ink}" stroke-width="5" stroke-linecap="round"/>
-    ${node('bulb', 1112, 246, LIGHTBULB())}
     ${node('plan-bug', 565, 326, BUG())}
     ${node('plan-coin', 633, 326, COIN())}
     ${node('plan-branch', 703, 326, BRANCH())}
@@ -738,6 +728,10 @@ const scenes = {
     ${node('q1', 272, 232, bubble(question('24h')))}
     ${node('q2', 272, 232, bubble(question('7d')))}
     ${node('q3', 272, 232, bubble(question('30d')))}
+    </g>
+    ${pizzaNode('dp', 1166, 470, 104)}
+    ${node('dp-work', 1166, 470, ticks(62, 16, { n: 5, from: 200, to: 340, w: 6 }))}
+    ${node('bulb', 1166, 360, `<g transform="scale(.8)">${LIGHTBULB()}</g>`)}
     ${caption('c-start', 'Starts with one tool.', 'wave')}
     ${caption('c-again', 'Ask again.', 'chunky')}
     ${caption('c-next', 'Next time: one call.', 'slant')}`,
@@ -964,12 +958,11 @@ function renderDesk(t) {
   // The server's pizza box. One lit slice until the tool is learned.
   const learned = t >= 20;
   lit('dp', t, learned ? { 0: -Infinity, 1: -Infinity } : { 0: -Infinity });
-  const working = plan || (t >= 22.95 && t < 23.6);
-  put('dp-work', working ? { s: flick(t, 7) } : { o: 0 });
+  const reacting = (t >= 13.95 && t < 14.6) || (t >= 23.1 && t < 23.7);
+  put('dp-work', reacting ? { s: flick(t, 7) } : { o: 0 });
 
   // Second time round, the server notices: a wiggle and a lightbulb.
   const wiggle = t >= 13.95 && t < 14.6 ? Math.sin((t - 13.95) * 40) * 6 * (1 - prog(t, 13.95, 0.65)) : 0;
-  put('box', { r: wiggle * 0.4 });
   put('dp', { r: wiggle });
   {
     const w = windows(t, { at: 14.05, dur: 0.5, until: 15.6 });
