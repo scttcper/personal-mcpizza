@@ -144,12 +144,16 @@ export async function runChat(user: User, text: string, emit: (event: ChatEvent)
     session.onToolsChanged.add(onChanged);
     detach = () => session.onToolsChanged.delete(onChanged);
 
+    // The model works from the catalog as it stood when the question was asked. A tool
+    // learned partway through is for the next question; offering it now makes the model
+    // call it straight away for the answer it already has.
+    const offered = current.map(toFunction);
+
     for (let turn = 0; turn < MAX_TURNS; turn++) {
-      const tools = await listTools(user);
       const reply = await complete({
         model: env.llm.chatModel,
         messages: [{ role: 'system', content: systemPrompt(user.persona) }, ...messages],
-        tools: tools.map(toFunction),
+        tools: offered,
         maxTokens: 900,
       });
       messages.push(reply);
