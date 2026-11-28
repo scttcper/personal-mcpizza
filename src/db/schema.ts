@@ -30,7 +30,7 @@ export const runs = sqliteTable(
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    /** Hash of the normalized question, so a retry of the same request counts once. */
+    /** Hash of workflow, parameters and day, so a retry of the same request counts once. */
     requestKey: text('request_key').notNull(),
     question: text('question').notNull(),
     signature: text('signature').notNull(),

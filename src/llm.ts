@@ -108,14 +108,29 @@ export async function complete(options: {
   throw lastError;
 }
 
-/** Calls the model with one tool it must use and returns that tool's parsed arguments. */
+/**
+ * Calls the model expecting a tool call and returns that tool's parsed arguments.
+ * Current Claude models reject a forced `tool_choice`, so the prompt has to ask for the
+ * call and a text answer gets one reminder.
+ */
 export async function completeWithTool<T>(options: {
   model: string;
   messages: ChatMessage[];
   tools: ToolDefinition[];
   maxTokens?: number;
 }): Promise<{ name: string; args: T; message: AssistantMessage }> {
-  const message = await complete({ ...options, toolChoice: 'required' });
+  let message = await complete({ ...options, toolChoice: 'auto' });
+  if (!message.tool_calls?.length) {
+    message = await complete({
+      ...options,
+      toolChoice: 'auto',
+      messages: [
+        ...options.messages,
+        { role: 'assistant', content: message.content ?? '' },
+        { role: 'user', content: 'Do not answer in text. Call one of the tools now.' },
+      ],
+    });
+  }
   const call = message.tool_calls?.[0];
   if (!call) throw new Error(`Model answered in text instead of calling a tool: ${message.content?.slice(0, 200)}`);
   let args: T;

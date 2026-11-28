@@ -63,7 +63,15 @@ export function listLearnedTools(ownerId: string): LearnedTool[] {
   return db.select().from(tools).where(eq(tools.ownerId, ownerId)).orderBy(asc(tools.createdAt)).all();
 }
 
-const normalizeQuestion = (question: string): string => question.trim().toLowerCase().replace(/\s+/g, ' ');
+/**
+ * Identifies a request: the same workflow with the same parameters on the same day.
+ * Asking again straight away is a retry and replaces the earlier run. Asking for a
+ * different window, or the same thing tomorrow, is a new run.
+ */
+function requestKey(signature: string, params: Params, now = new Date()): string {
+  const sorted = Object.entries(params).toSorted(([a], [b]) => a.localeCompare(b));
+  return sha256(`${signature}|${JSON.stringify(sorted)}|${now.toISOString().slice(0, 10)}`).slice(0, 32);
+}
 
 async function connectorsUsed(plan: Plan): Promise<string[]> {
   const ops = new Set(plan.steps.map((step) => step.op));
@@ -194,7 +202,7 @@ export async function investigate(userId: string, question: string): Promise<Wor
     createdAt: new Date(),
   };
   db.insert(runs)
-    .values({ id: crypto.randomUUID(), userId, requestKey: sha256(normalizeQuestion(question)).slice(0, 32), ...record })
+    .values({ id: crypto.randomUUID(), userId, requestKey: requestKey(signature, plan.params), ...record })
     // A retry of the same request replaces its earlier run rather than counting twice.
     .onConflictDoUpdate({ target: [runs.userId, runs.requestKey], set: record })
     .run();
