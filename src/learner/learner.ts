@@ -32,15 +32,41 @@ export type StepReport = StepTrace & { via?: string };
 /** Tells the caller what a long call is doing. Sent to MCP clients as progress. */
 export type Report = (message: string) => void;
 
-const READING: Record<SourceStep['op'], string> = {
-  sentry_events: 'Reading Sentry events',
-  sentry_count: 'Counting Sentry events',
-  sentry_issue_frames: 'Reading Sentry stack frames',
-  billing_accounts: 'Reading billing accounts',
-  github_pr_files: 'Reading GitHub pull requests',
+const READS: Record<SourceStep['op'], string> = {
+  sentry_events: 'Sentry events',
+  sentry_count: 'Sentry event counts',
+  sentry_issue_frames: 'Sentry stack frames',
+  billing_accounts: 'billing accounts',
+  github_pr_files: 'GitHub pull requests',
 };
 
 const BILLING_VIA = 'billing table on the Sprite';
+
+/**
+ * Narrates the reads that are still in flight. Reads often run side by side, and the
+ * local billing lookup returns at once, so it is only named when nothing slower is running.
+ */
+function narrateReads(report: Report) {
+  const inFlight = new Map<string, string>();
+  let last = '';
+  const say = () => {
+    const names = [...new Set(inFlight.values())];
+    const remote = names.filter((name) => name !== READS.billing_accounts);
+    const shown = remote.length > 0 ? remote : names;
+    const message = shown.length > 0 ? `Reading ${shown.join(' and ')}` : '';
+    if (message && message !== last) report((last = message));
+  };
+  return {
+    onRead: (step: SourceStep) => {
+      inFlight.set(step.id, READS[step.op]);
+      say();
+    },
+    onReadDone: (step: SourceStep) => {
+      inFlight.delete(step.id);
+      say();
+    },
+  };
+}
 
 /** What every tool call returns: the answer rows plus the evidence behind them. */
 export interface WorkflowResult {
@@ -224,7 +250,7 @@ export async function investigate(userId: string, question: string, report: Repo
   const plan = await planQuestion(question, priorRuns(userId));
   const planning = { model: env.llm.plannerModel, ms: Math.round(performance.now() - planStarted), via: await llmVia() };
 
-  const execution = await execute(plan, plan.params, liveSources, { onRead: (step) => report(READING[step.op]) });
+  const execution = await execute(plan, plan.params, liveSources, narrateReads(report));
   const signature = signatureOf(plan);
 
   const record = {
@@ -299,6 +325,6 @@ export async function runLearnedTool(
     params[param] = number;
   }
 
-  const execution = await execute(tool.definition, params, liveSources, { onRead: (step) => report(READING[step.op]) });
+  const execution = await execute(tool.definition, params, liveSources, narrateReads(report));
   return toResult(params, execution);
 }

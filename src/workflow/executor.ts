@@ -43,8 +43,9 @@ export interface ExecuteOptions {
   now?: Date;
   /** Replay recorded source rows instead of calling connectors. */
   replay?: Record<string, Row[]>;
-  /** Called as each live connector read starts. */
+  /** Called as each live connector read starts, and again when it settles. */
   onRead?: (step: SourceStep) => void;
+  onReadDone?: (step: SourceStep) => void;
 }
 
 const HOUR_MS = 3_600_000;
@@ -143,7 +144,7 @@ export async function execute(plan: Plan, params: Params, sources: Sources, opti
         read = recorded ? Promise.resolve(recorded) : Promise.reject(new Error(`No recorded rows for step "${step.id}"`));
       } else {
         options.onRead?.(step);
-        read = readSource(step);
+        read = readSource(step).finally(() => options.onReadDone?.(step));
       }
       read = read.then((rows) => (fixtures[key] = rows));
       sourceReads.set(key, read);
