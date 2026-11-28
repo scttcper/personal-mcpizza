@@ -10,7 +10,8 @@ export interface ToolNaming {
   paramDescriptions: Record<string, string>;
 }
 
-const NamingSchema = z.object({ name: z.string(), description: z.string() });
+// The description is sometimes cut off in transit. A good name is still worth keeping.
+const NamingSchema = z.object({ name: z.string(), description: z.string().optional() });
 
 /** Inputs are described here rather than by the model: one less thing for it to get wrong. */
 const describeParam = (param: string): string =>
@@ -59,7 +60,8 @@ export async function nameTool(input: { questions: string[]; definition: Plan })
   try {
     const { args } = await completeWithTool<unknown>({
       model: env.llm.chatModel,
-      maxTokens: 400,
+      // Room for the model to think out loud before the call without squeezing the arguments.
+      maxTokens: 1000,
       messages: [
         {
           role: 'system',
@@ -97,7 +99,7 @@ export async function nameTool(input: { questions: string[]; definition: Plan })
     if (name.length < 3) return fallback(input.definition);
     return {
       name,
-      description: parsed.description.trim().slice(0, 200),
+      description: parsed.description?.trim().slice(0, 200) || fallback(input.definition).description,
       paramDescriptions: describeParams(input.definition),
     };
   } catch (error) {
