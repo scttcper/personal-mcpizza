@@ -24,7 +24,8 @@ export interface LearnedToolNotice {
   name: string;
   description: string;
   inputs: string[];
-  learned_from: string[];
+  /** The two runs behind it: the question asked and the parameter values it ran with. */
+  learned_from: LearnedFrom[];
 }
 
 /** One executed step, with where a read went. */
@@ -307,7 +308,7 @@ export async function investigate(userId: string, question: string, report: Repo
       name: learned.name,
       description: learned.description,
       inputs: Object.keys(learned.inputSchema.properties ?? {}),
-      learned_from: learned.learnedFrom.map((entry) => toLearnedFrom(entry).question),
+      learned_from: learned.learnedFrom.map(toLearnedFrom),
     };
   } else {
     const existing = db

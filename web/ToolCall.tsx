@@ -33,6 +33,7 @@ import {
   runReport,
   shortUrl,
   summarizeArgs,
+  variedInputs,
   type LearnedTool,
   type RunReport,
 } from './util.ts';
@@ -73,16 +74,18 @@ function Steps({ report }: { report: RunReport }) {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {report.planning && (
-            <TableRow>
-              <TableCell className="font-mono">plan</TableCell>
-              <TableCell />
-              <TableCell className="text-muted-foreground">
-                {[report.planning.via, report.planning.model].filter(Boolean).join(', ')}
-              </TableCell>
-              <TableCell className="text-right tabular-nums">{formatDuration(report.planning.ms)}</TableCell>
-            </TableRow>
-          )}
+          <TableRow>
+            <TableCell className="font-mono">plan</TableCell>
+            <TableCell />
+            <TableCell className="text-muted-foreground">
+              {report.planning
+                ? [report.planning.via, report.planning.model].filter(Boolean).join(', ')
+                : 'saved workflow, no planning model'}
+            </TableCell>
+            <TableCell className="text-right tabular-nums">
+              {report.planning ? formatDuration(report.planning.ms) : ''}
+            </TableCell>
+          </TableRow>
           {report.steps.map((step) => (
             <TableRow key={step.id}>
               <TableCell className="font-mono">{step.op}</TableCell>
@@ -124,6 +127,7 @@ function Details({ item }: { item: ToolItem }) {
 
 function LearnedNotice({ tool }: { tool: LearnedTool }) {
   const showTool = use(ShowToolContext);
+  const evidence = variedInputs(tool);
   return (
     <Item variant="outline" size="sm" role="status">
       <ItemMedia variant="icon">
@@ -136,7 +140,14 @@ function LearnedNotice({ tool }: { tool: LearnedTool }) {
             {tool.name}({tool.inputs.join(', ')})
           </code>
         </ItemTitle>
-        {tool.description && <ItemDescription>{tool.description}</ItemDescription>}
+        {evidence ? (
+          <ItemDescription className="line-clamp-none">
+            The same workflow ran twice, with <code className="font-mono">{evidence[0]}</code> and then{' '}
+            <code className="font-mono">{evidence[1]}</code>. The value that changed became the input.
+          </ItemDescription>
+        ) : (
+          tool.description && <ItemDescription>{tool.description}</ItemDescription>
+        )}
       </ItemContent>
       <ItemActions>
         <Button variant="outline" size="sm" onClick={() => showTool(tool.name)}>
@@ -152,6 +163,9 @@ export const ToolCall = memo(function ToolCall({ item, live }: { item: ToolItem;
   const interrupted = item.status === 'running' && !live;
   const status = interrupted ? 'pending' : item.status === 'ok' ? undefined : item.status;
   const learned = learnedTool(item.result);
+  // The point of a learned tool is that nothing plans it, so say which kind of call this was.
+  const report = item.status === 'ok' ? runReport(item.result) : undefined;
+  const how = report && (report.planning ? 'planned' : 'no planning');
   const note =
     item.status === 'error'
       ? 'failed'
@@ -159,9 +173,7 @@ export const ToolCall = memo(function ToolCall({ item, live }: { item: ToolItem;
         ? 'interrupted'
         : item.status === 'running'
           ? (item.progress ?? '')
-          : item.ms === undefined
-            ? ''
-            : formatDuration(item.ms);
+          : [how, item.ms === undefined ? undefined : formatDuration(item.ms)].filter(Boolean).join(' · ');
 
   return (
     <div className="flex min-w-0 flex-col gap-2.5">

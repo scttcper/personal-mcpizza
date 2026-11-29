@@ -87,6 +87,30 @@ export interface LearnedTool {
   name: string;
   description: string;
   inputs: string[];
+  /** The parameter values of the two runs it was learned from. Empty on older results. */
+  runs: Record<string, number>[];
+}
+
+function runParams(learnedFrom: unknown): Record<string, number>[] {
+  if (!Array.isArray(learnedFrom)) return [];
+  return learnedFrom.flatMap((run) => {
+    if (!isRecord(run) || !isRecord(run.params)) return [];
+    const numbers = Object.entries(run.params).filter((entry): entry is [string, number] => typeof entry[1] === 'number');
+    return [Object.fromEntries(numbers)];
+  });
+}
+
+/**
+ * What differed between the two runs a tool was learned from, one label per run:
+ * `["hours = 24", "hours = 168"]`. Undefined when the runs are missing or nothing varied.
+ */
+export function variedInputs(tool: LearnedTool): [string, string] | undefined {
+  const [first, second] = tool.runs;
+  if (!first || !second) return undefined;
+  const varied = tool.inputs.filter((input) => first[input] !== undefined && first[input] !== second[input]);
+  if (varied.length === 0) return undefined;
+  const label = (run: Record<string, number>) => varied.map((input) => `${input} = ${run[input]}`).join(', ');
+  return [label(first), label(second)];
 }
 
 function inputNames(inputs: unknown): string[] {
@@ -111,6 +135,7 @@ export function learnedTool(result: unknown): LearnedTool | undefined {
     name: raw.name,
     description: typeof raw.description === 'string' ? raw.description : '',
     inputs: inputNames(raw.inputs),
+    runs: runParams(raw.learned_from),
   };
 }
 
