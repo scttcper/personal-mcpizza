@@ -42,7 +42,8 @@ const INVESTIGATE: ToolInfo = {
   learned: false,
 };
 
-function learnedTool(name: string, description: string): ToolInfo {
+function learnedTool(name: string, description: string, op: 'billing_accounts' | 'github_pr_files' | 'sentry_count'): ToolInfo {
+  const window = { param: 'hours', offset: 0 };
   return {
     name,
     description,
@@ -52,6 +53,23 @@ function learnedTool(name: string, description: string): ToolInfo {
       required: ['hours'],
     },
     learned: true,
+    learnedFrom: [
+      { question: 'The first time it was asked, over a day.', params: { hours: 24 } },
+      { question: 'The second time, over a week.', params: { hours: 168 } },
+    ],
+    definition: {
+      params: { hours: 168 },
+      steps:
+        op === 'sentry_count'
+          ? [{ id: 'now', op, query: 'export', environment: 'production', window }]
+          : [
+              { id: 'events', op: 'sentry_events', query: '', environment: 'production', window },
+              op === 'billing_accounts'
+                ? { id: 'other', op, status: 'active', paid_only: true }
+                : { id: 'other', op, author: 'me', state: 'open' },
+            ],
+      result: op === 'sentry_count' ? 'now' : 'events',
+    },
   };
 }
 
@@ -73,16 +91,19 @@ const freshWorkspaces = (): Record<Persona, Workspace> => ({
       first: 'Which bugs affected paid accounts in the last 24 hours?',
       repeat: 'Which bugs affected paid accounts in the last 7 days?',
       reuse: 'Anything hitting paid accounts in the last 48 hours?',
+      workflowOp: 'billing_accounts',
       more: ['How many export errors did we have in the last 48 hours compared with the previous 48?'],
     },
     learnable: [
       learnedTool(
         'paid_customer_impact',
         'Sentry issues that hit accounts with an active paid subscription in the last N hours, with the distinct paying-account count and plan names.',
+        'billing_accounts',
       ),
       learnedTool(
         'export_error_trend',
         'Export-error counts for the last N hours compared with the N hours before.',
+        'sentry_count',
       ),
     ],
   },
@@ -94,12 +115,14 @@ const freshWorkspaces = (): Record<Persona, Workspace> => ({
       first: 'Do any Sentry issues from the last 24 hours crash in files changed by my open PRs?',
       repeat: 'Do any Sentry issues from the last 7 days crash in files changed by my open PRs?',
       reuse: 'Any Sentry issues in the last 48 hours from files my open PRs touch?',
+      workflowOp: 'github_pr_files',
       more: ['Which bugs affected paid accounts in the last 24 hours?'],
     },
     learnable: [
       learnedTool(
         'issues_in_my_prs',
         'Sentry issues from the last N hours whose in-app stack frame is a file changed in one of your open pull requests.',
+        'github_pr_files',
       ),
     ],
   },
@@ -154,6 +177,9 @@ const answers: Record<Persona, string> = {
     `The noisier \`TypeError\` (311 events) only touched a free account: ${SENTRY}/4977/.`,
     '',
     'Counts are deduplicated per account, in `production` only.',
+    '',
+    `- [ExportTimeoutError](${SENTRY}/5012/): 2 paid accounts`,
+    `- \`TypeError\`: free accounts only`,
   ].join('\n'),
   engineer: [
     `**One issue lands in your open work.** The \`TypeError\` in [issue 4977](${SENTRY}/4977/) throws from \`src/components/ProfileMenu.tsx\`,`,
@@ -242,12 +268,20 @@ function chat(persona: Persona, message: string): Response {
       emit({ type: 'item', item: { kind: 'tool', id: toolId, name, args, status: 'running' } });
       await Bun.sleep(STEP_MS * 2);
 
-      const result: Record<string, unknown> = { ...evidence[persona] };
+      const result: Record<string, unknown> = {
+        ...evidence[persona],
+        steps: [
+          { id: 'events', op: 'sentry_events', rows: 14, ms: 210, via: 'Sprites connector: sentry' },
+          { id: 'joined', op: 'join', rows: 2, ms: 1 },
+        ],
+      };
+      if (!direct) result.planning = { model: 'mock/planner', ms: 2900, via: 'Sprites connector: openrouter' };
       if (teaches) {
         result.learned_tool = {
           name: teaches.name,
           description: teaches.description,
           inputs: Object.keys(teaches.inputSchema.properties ?? {}),
+          learned_from: teaches.learnedFrom,
         };
       }
       emit({

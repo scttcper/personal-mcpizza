@@ -52,6 +52,11 @@ export interface DemoGuide {
   repeat: string;
   /** A third window, for calling the learned tool from a new chat. */
   reuse: string;
+  /**
+   * A read only this workflow makes. It tells the walkthrough's tool apart from one the
+   * visitor taught with other questions, which `reuse` would not call.
+   */
+  workflowOp: string;
   /** Other things worth asking once the walkthrough is done. */
   more: string[];
 }

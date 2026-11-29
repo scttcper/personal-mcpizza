@@ -1,5 +1,6 @@
 import type { DemoGuide, Persona, ToolInfo } from '../src/shared/api.ts';
 import type { Entry } from './session.ts';
+import { toolParams } from './util.ts';
 
 /**
  * The walkthrough. Which step you are on is worked out from what has really happened:
@@ -45,6 +46,27 @@ export interface GuideState {
   action: GuideAction;
 }
 
+/** Windows to offer for a third run, in hours. */
+const REUSE_HOURS = [48, 72, 96];
+
+/**
+ * Something to ask that a learned tool will answer. The walkthrough's own tool gets the
+ * guide's question. Any other tool, taught with the examples or the visitor's own
+ * questions, is asked for by name over a window it has not run yet.
+ */
+function reusePrompt(guide: DemoGuide, learned: ToolInfo[]): string {
+  // A tool listed without its definition cannot be told apart, so it counts as the walkthrough's.
+  const own = learned.some(
+    (tool) => !tool.definition || tool.definition.steps.some((step) => step.op === guide.workflowOp),
+  );
+  const tool = learned.at(-1);
+  if (own || !tool) return guide.reuse;
+  if (!toolParams(tool).includes('hours')) return `Run ${tool.name}.`;
+  const used = new Set(tool.learnedFrom?.map((run) => run.params.hours));
+  const hours = REUSE_HOURS.find((candidate) => !used.has(candidate)) ?? REUSE_HOURS[0];
+  return `Run ${tool.name} for the last ${hours} hours.`;
+}
+
 export function guideState(input: {
   persona: Persona;
   guide: DemoGuide;
@@ -52,7 +74,8 @@ export function guideState(input: {
   tools: ToolInfo[];
   entries: Entry[];
 }): GuideState {
-  const learned = new Set(input.tools.filter((tool) => tool.learned).map((tool) => tool.name));
+  const learnedTools = input.tools.filter((tool) => tool.learned);
+  const learned = new Set(learnedTools.map((tool) => tool.name));
   const calls = input.entries.filter((entry) => entry.kind === 'tool' && entry.status === 'ok');
   const investigated = input.runs > 0 || calls.some((call) => call.kind === 'tool' && call.name === 'investigate');
   const usedLearned = calls.some((call) => call.kind === 'tool' && learned.has(call.name));
@@ -70,7 +93,10 @@ export function guideState(input: {
     // The point of this step is that the tool survives a new chat, so clear the old one first.
     return {
       step: 2,
-      action: input.entries.length > 0 ? { kind: 'new-chat' } : { kind: 'prompt', text: input.guide.reuse },
+      action:
+        input.entries.length > 0
+          ? { kind: 'new-chat' }
+          : { kind: 'prompt', text: reusePrompt(input.guide, learnedTools) },
     };
   }
   return { step: 3, action: { kind: 'switch', to: OTHER[input.persona] } };

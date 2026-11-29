@@ -24,6 +24,7 @@ export const GUIDES: Record<Persona, DemoGuide> = {
     first: 'Which bugs affected paid accounts in the last 24 hours?',
     repeat: 'Which bugs affected paid accounts in the last 7 days?',
     reuse: 'Anything hitting paid accounts in the last 48 hours?',
+    workflowOp: 'billing_accounts',
     more: [
       'How many export errors did we have in the last 24 hours compared with the previous 24?',
       'How many export errors did we have in the last 48 hours compared with the previous 48?',
@@ -33,6 +34,7 @@ export const GUIDES: Record<Persona, DemoGuide> = {
     first: 'Do any Sentry issues from the last 24 hours crash in files changed by my open PRs?',
     repeat: 'Do any Sentry issues from the last 7 days crash in files changed by my open PRs?',
     reuse: 'Any Sentry issues in the last 48 hours from files my open PRs touch?',
+    workflowOp: 'github_pr_files',
     more: ['Which bugs affected paid accounts in the last 24 hours?'],
   },
 };
