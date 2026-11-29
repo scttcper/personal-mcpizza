@@ -1,4 +1,4 @@
-import { ChevronRightIcon, PlusIcon, RotateCcwIcon } from 'lucide-react';
+import { ChevronRightIcon, PlayIcon, PlusIcon, RotateCcwIcon } from 'lucide-react';
 import { Suspense, use, useRef, useState, useTransition, type RefObject } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import {
@@ -10,7 +10,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from '@/components/ui/item';
 import { Spinner } from '@/components/ui/spinner';
@@ -131,6 +131,15 @@ function IdentityPicker({ open, onPick }: { open: boolean; onPick: (persona: Per
               An MCP server that starts with one tool. Ask the same kind of question twice and it becomes a tool of
               your own.
             </DialogDescription>
+            <a
+              href="/demo/"
+              target="_blank"
+              rel="noreferrer"
+              className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'mt-1 w-fit')}
+            >
+              <PlayIcon data-icon="inline-start" />
+              Watch the 37-second demo
+            </a>
           </DialogHeader>
           <div className="flex flex-col gap-2">
             <p className="text-sm font-medium">Sign in as</p>
@@ -156,15 +165,7 @@ function IdentityPicker({ open, onPick }: { open: boolean; onPick: (persona: Per
           </div>
           <p className="text-xs text-muted-foreground">
             Each identity keeps its own private tools. Runs on a Fly.io Sprite and reads Sentry and GitHub through
-            Sprites connectors.{' '}
-            <a
-              href="/demo/"
-              target="_blank"
-              rel="noreferrer"
-              className="font-medium text-foreground underline underline-offset-4 hover:text-muted-foreground"
-            >
-              Watch the 37-second explainer
-            </a>
+            Sprites connectors.
           </p>
         </div>
       </DialogContent>
