@@ -104,20 +104,48 @@ function splitBlocks(source: string): Block[] {
 }
 
 const HEADING = /^#{1,6}\s+(.+)$/;
+const BULLET = /^\s{0,3}[-*]\s+(.+)$/;
+
+/** Consecutive bullet lines become one list; every other line stands alone. */
+type Chunk = { list: string[] } | { line: string };
+
+function chunks(text: string): Chunk[] {
+  const out: Chunk[] = [];
+  for (const line of text.split('\n')) {
+    const bullet = BULLET.exec(line)?.[1];
+    const last = out.at(-1);
+    if (bullet === undefined) out.push({ line });
+    else if (last && 'list' in last) last.list.push(bullet);
+    else out.push({ list: [bullet] });
+  }
+  return out;
+}
 
 function TextBlock({ text }: { text: string }) {
+  const parts = chunks(text);
   return (
     <div className="whitespace-pre-wrap">
-      {text.split('\n').map((line, index) => {
-        const heading = HEADING.exec(line)?.[1];
+      {parts.map((part, index) => {
+        const previous = parts[index - 1];
+        // A list is a block and breaks the line by itself, so only a line needs one after it.
+        const lineBreak = previous !== undefined && 'line' in previous && '\n';
+        if ('list' in part) {
+          return (
+            <Fragment key={index}>
+              {lineBreak}
+              <ul className="list-disc pl-5">
+                {part.list.map((item, itemIndex) => (
+                  <li key={itemIndex}>{inline(item)}</li>
+                ))}
+              </ul>
+            </Fragment>
+          );
+        }
+        const heading = HEADING.exec(part.line)?.[1];
         return (
           <Fragment key={index}>
-            {index > 0 && '\n'}
-            {heading === undefined ? (
-              inline(line)
-            ) : (
-              <strong>{inline(heading)}</strong>
-            )}
+            {lineBreak}
+            {heading === undefined ? inline(part.line) : <strong>{inline(heading)}</strong>}
           </Fragment>
         );
       })}
