@@ -59,7 +59,40 @@ body.ended #hint {
   opacity: 1;
 }
 
-/* Recording and frozen frames never show the hint. */
-body.frozen #hint {
+/* The way out to the real thing. It sits outside #frame, so clicking it does not replay. */
+#try {
+  position: fixed;
+  left: 12px;
+  bottom: 8px;
+  padding: 5px 9px;
+  font: 14px/1.2 Tahoma, Verdana, sans-serif;
+  color: #fff;
+  background: rgb(0 0 0 / 0.7);
+}
+
+#try:hover,
+#try:focus-visible {
+  background: #000080;
+}
+
+/* Same box as the address on the closing frame: 652 by 52, centred 310 below the middle of the stage. */
+#address {
+  display: none;
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 652px;
+  height: 52px;
+  transform: translate(-50%, -50%) scale(var(--scale)) translateY(310px);
+}
+
+body.ended #address {
+  display: block;
+}
+
+/* Recording and frozen frames never show the hint or the links. */
+body.frozen #hint,
+body.frozen #try,
+body.frozen #address {
   display: none;
 }
