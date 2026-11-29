@@ -65,6 +65,35 @@ const nextCursor = (link: string | null): string | undefined =>
 const issueUrl = (issueId: string | number | null | undefined): string | null =>
   issueId ? `${env.sentry.webUrl}/issues/${issueId}/` : null;
 
+const SHARE_RECHECK_MS = 10 * 60_000;
+const links = new Map<string, { url: string | null; shared: boolean; at: number }>();
+
+/**
+ * The link to cite for an issue. When the issue has been shared publicly this is its
+ * share page, which opens without a Sentry login; otherwise the normal issue page.
+ */
+async function linkFor(endpoint: Endpoint, prefix: string, issueId: string): Promise<string | null> {
+  if (!issueId) return null;
+  const known = links.get(issueId);
+  if (known && (known.shared || Date.now() - known.at < SHARE_RECHECK_MS)) return known.url;
+
+  let url = issueUrl(issueId);
+  let shared = false;
+  try {
+    const { body } = await requestJson<{ shareId?: string | null }>(endpoint, orgPath(prefix, `/issues/${issueId}/`), {
+      timeoutMs: 8000,
+    });
+    if (body.shareId) {
+      url = `${env.sentry.webUrl}/share/issue/${body.shareId}/`;
+      shared = true;
+    }
+  } catch {
+    // Keep the private link; the answer is still right without a public one.
+  }
+  links.set(issueId, { url, shared, at: Date.now() });
+  return url;
+}
+
 /** One row per matching error event in the window. */
 export async function sentryEvents(read: SentryRead): Promise<Row[]> {
   const { endpoint, prefix } = await sentry();
@@ -89,6 +118,11 @@ export async function sentryEvents(read: SentryRead): Promise<Row[]> {
     }
     cursor = body.data.length === PAGE_SIZE ? nextCursor(headers.get('link')) : undefined;
   } while (cursor && rows.length < MAX_EVENTS);
+
+  // A few issues account for all the events, so resolve each issue's link once.
+  const issueIds = [...new Set(rows.map((row) => String(row.issue_id)))];
+  const urls = new Map(await Promise.all(issueIds.map(async (id) => [id, await linkFor(endpoint, prefix, id)] as const)));
+  for (const row of rows) row.issue_url = urls.get(String(row.issue_id)) ?? row.issue_url;
 
   if (cursor) console.warn(`[sentry] events read stopped at ${rows.length} rows; older matches were left out`);
   return rows;
@@ -148,7 +182,7 @@ export async function sentryIssueFrames(read: SentryRead): Promise<Row[]> {
         issue_id: issueId,
         issue: String(issue.issue ?? ''),
         title: String(issue.title ?? ''),
-        issue_url: issueUrl(issueId),
+        issue_url: await linkFor(endpoint, prefix, issueId),
         events: Number(issue['count()'] ?? 0),
         filename: frame.filename.replace(/^\.?\//, ''),
         function: frame.function ?? null,
