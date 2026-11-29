@@ -122,7 +122,7 @@ export async function sentryEvents(read: SentryRead): Promise<Row[]> {
   // A few issues account for all the events, so resolve each issue's link once.
   const issueIds = [...new Set(rows.map((row) => String(row.issue_id)))];
   const urls = new Map(await Promise.all(issueIds.map(async (id) => [id, await linkFor(endpoint, prefix, id)] as const)));
-  for (const row of rows) row.issue_url = urls.get(String(row.issue_id)) ?? row.issue_url;
+  for (const row of rows) row.issue_url = urls.get(String(row.issue_id)) ?? row.issue_url ?? null;
 
   if (cursor) console.warn(`[sentry] events read stopped at ${rows.length} rows; older matches were left out`);
   return rows;
